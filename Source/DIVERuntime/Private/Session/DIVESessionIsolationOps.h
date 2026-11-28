@@ -2,15 +2,13 @@
 
 #pragma once
 
-class UDIVESessionSubsystem;
+class UDIVEMonitorSession;
 struct FDIVEFocusTarget;
 
 struct FDIVESessionIsolationOps
 {
-	static bool ApplyIsolationForTarget(UDIVESessionSubsystem& Session, const FDIVEFocusTarget& Target);
-	static void CollectIsolationVisiblePrimitives(
-		const UDIVESessionSubsystem& Session,
-		const FDIVEFocusTarget& Target,
-		TArray<class UPrimitiveComponent*>& OutVisible);
-	static void ClearIsolation(UDIVESessionSubsystem& Session);
+	static bool ApplyIsolationForTarget(UDIVEMonitorSession &Session, const FDIVEFocusTarget &Target);
+	static void CollectIsolationVisiblePrimitives(const UDIVEMonitorSession &Session, const FDIVEFocusTarget &Target,
+	                                              TArray<class UPrimitiveComponent *> &OutVisible);
+	static void ClearIsolation(UDIVEMonitorSession &Session);
 };

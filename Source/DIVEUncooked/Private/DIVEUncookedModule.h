@@ -7,5 +7,10 @@
 class FDIVEUncookedModule : public IModuleInterface
 {
 public:
+  virtual void StartupModule() override;
+  virtual bool SupportsDynamicReloading() override
+  {
+	  return false;
+  }
 	virtual void ShutdownModule() override;
 };

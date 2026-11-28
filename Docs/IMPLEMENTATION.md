@@ -1,0 +1,954 @@
+# Реализация DIVE и приведение к эталону
+
+Реализация начата 20.11.2026. Bridge перенесён в рабочий DIVE; rest приводов и записи
+установки перенесены в UDIVEDeviceRuntimeState. Изменения проверяются сборкой и Automation.
+Исходный упаковочный прототип отдельно описан в [build proof](Audits/Audit_Packaging_Recheck_2026-11-20.md).
+Реализована автоматизируемая часть [целевого контракта 1.1](ARCHITECTURE.md).
+Результат блока 5 подтверждён выпускным срезом ниже; пользовательская приёмка
+удобства UI и физических VR-устройств остаётся открытой.
+
+## Проверенная основа
+
+Текущий Source прошёл дополнительную гигиену по поручению владельца от 23.11.2026;
+отдельный проверенный срез — раздел ниже. Выпускной manifest блока 5 сохраняется как доказательство
+своего Source, а не автоматически переносится на последующие правки.
+
+Source snapshot/HEAD+dirty и конкретные сценарии —
+[аудит 20.11.2026](Audits/Audit_DIVE_DIVEGRIPBridge_2026-11-20.md).
+При подготовке эталона Source не менялся. Последующая реализация описана ниже;
+исходники GRIP этим этапом не изменялись.
+Текущий срез включает [чистку callbacks от 23.11.2026](#чистка-callbacks-и-внутреннего-состояния--23112026).
+Текущий способ подключения — [QUICKSTART](QUICKSTART.md), текущие тесты — [TESTING](TESTING.md).
+Полные прежние описания сохранены в
+[архиве перед целевым контрактом](Archive/Before_Target_2026-11-20/ARCHITECTURE.md).
+
+## Гигиена после блока 5 — 23.11.2026
+
+Область — DIVE и внутренний Bridge. Срез до правок сохранён в
+`Saved/DIVE-Hygiene-2026-11-23-01a1f4c8/before-hygiene.zip`.
+В 18 Source files удалены неиспользуемые helper authoring bindings и global viewport,
+пустой механизм Admin seed и его ненужные Modify/PostEdit уведомления, 13 forwarding
+методов Player → presenter. В compiled component оставлена одна запись `Rest` для
+parent/socket/physics profile; зеркальные поля и неиспользуемый compiled Sources array
+удалены. В Bridge убраны дублирующий drive-tick flag, write-only visibility flag и
+лишняя копия authored visibility values; фактический visibility lease сохранён.
+Внутренние SharedPluginUtils/DIVEUncooked dependencies перенесены в private.
+Удалён невызванный native static Admin gate. Исправлены два compiler warning
+зависимых template-вызовов и устаревшие подписи. Итог Source diff: +88/−248 строк.
+
+Serialized compatibility members сохранены, старые Delete/Simulate классы явно
+помечены Disabled в Editor, старые Blueprint-команды — deprecated. Пустые native access labels убраны. Сериализованные имена
+UFUNCTION/UPROPERTY не удалялись. Старые generated `Binaries/Intermediate` отдельного
+retired Bridge перенесены в `RetiredBridgeGenerated` той же Saved-папки; его Git и
+документальные указатели сохранены. Рабочие GRIP/MESS/ACTS Source и Content KDP не менялись.
+
+Проверки именно этого Source: KDPEditor и KDP Game Development собраны; девять
+optional Editor Development/Game Development/Game Shipping сборок on/off/absent
+прошли, включая public consumer. Общие host-наборы — по 61 тесту, KDP — 63,
+Editor/PIE — 2; 0 Fail/NotRun. Expected ambiguity и MESS spawn warnings сохранены
+в отчётах. Повторный content audit — 8 пакетов, 0 ошибок.
+Четыре cook/package + запуска Development/Shipping on/off прошли с реальными
+Blueprint hooks, typed/legacy event counters, controls, Install и grab/MissingBackend.
+Cook реальной Map_KDP завершён с 0 ошибок и 14 прежними Quinn PoseAsset warnings.
+Core/Runtime imports и Game link responses проверены заново. Сравнение всех 2148
+пакетов Content KDP с исходным срезом не выявило изменений. Ни один из этих PASS
+не перенесён из предыдущего отчёта без соответствующего повторного запуска.
+
+Manifest — `Saved/DIVE-Hygiene-2026-11-23-01a1f4c8/hygiene-verification.json`;
+Source/Config/Docs/служебный UI asset — `hygiene-source.zip`, проверочный host —
+`acceptance-host-source.zip`. Ограничение descriptor GRIP в установленном no-dev
+Development остаётся тем же, что описано в блоке 5: policy только в тестовой копии,
+никакого изменения рабочего GRIP. Ручная приёмка владельца не заменяется гигиеной.
+
+## Выпускной блок 5 — автоматическая приёмка 23.11.2026
+
+После чистки начат блок 5 по прямому поручению владельца; пользователь проведёт
+последующую ручную приёмку. Старые cleanup/runtime отчёты относятся к своим Source,
+не подтверждают текущие изменения блока 5. Рабочие результаты и резервные копии —
+Saved/DIVE-Stage5-2026-11-23-01a1f4c8/.
+
+Подготовлены общий FDIVEAuthoringAnalysis (compiler snapshot + shared control profile,
+DataValidation/Scan/Preview; live availability через Prepare), окно DIVE Preview Device,
+inert legacy runtime shells Simulate/Delete и явные dev implementations/defaults в
+RuntimeDev. Фактические project consumers найдены через Asset Registry и K2 graphs.
+Четыре BP успешно прошли UE compile/save/reload; созданы проектные Enhanced Input
+assets и Controller-owned input broker, назначен явный Rig/provider. Семь неподдерживаемых
+control profiles мигрированы точечно. Никакие бинарные пакеты текстом не редактировались.
+Исходники GRIP/MESS/ACTS не менялись. Project-specific мигратор вынесен из поставляемого
+Source в Saved/ProjectMigrationSource и project-migration-source.zip. Постоянный
+DIVEContentAudit commandlet только читает и проверяет контент; `-Migrate` отклоняет.
+
+Итоговый manifest — `Saved/DIVE-Stage5-2026-11-23-01a1f4c8/stage5-verification.json`;
+исходники, документация и изменённые project assets — `stage5-source.zip`.
+Manifest связывает SHA исходников, настроек targets, assets, команд, binaries и reports.
+Проверки выпускного среза:
+FormattedKDPReport — 63 теста, 0 Fail/NotRun: общий runtime-набор, реальный BP Pawn,
+Enhanced Input/session/lease/possession, Physical grab/release/install и workload.
+Два теста SuccessWithWarnings: ожидаемая проверка неоднозначности и существующий
+MESS Hand-unresolved при раннем spawn Pawn. FullInputStackReport отдельно подтверждает
+тот же проектный сценарий с полным input stack PlayerController, включая Legacy-компоненты.
+Настоящий KDP Game Development собран с bBuildDeveloperTools=false;
+для установленного UE 5.8 добавлена требуемая AVIWriter DirectShow link dependency.
+
+Content-audit-resume.json: 8 пакетов, включая четыре Blueprint и четыре внешних
+экземпляра карты, 0 ошибок. AuthoringReport: отдельный Editor-тест общего pipeline
+успешен. Preview не публикует topology и не регистрирует устройство. Проверка профиля
+учитывает зарегистрированное demounted-состояние детали при live Preview.
+
+Outliner переведён на штатный виртуализированный UListView. Один служебный Widget
+Blueprint наследует нативную строку; 1001 строка модели создаёт 18 видимых виджетов.
+Проверены owner/index повторно используемых строк и прокрутка до последней строки.
+BenchmarkBeforeReport/BenchmarkAfterReport: по одному успешному workload, 10 warmup
+и 60 samples на 10/100/1000 primitives. p95 widget rebuild: 0,604/5,600/76,762 мс до
+и 0,098/0,187/0,495 мс после. Это scoped CPU с реализацией строк и prepass, без paint,
+GPU и общей длительности кадра. Полный invalidation/rebind при 1000 primitives остаётся
+35,61 мс; это отдельная явно измеренная операция, не idle tick. Первые замеры,
+не включавшие отложенную реализацию строк, доказательством ускорения не являются.
+Raw JSON и рецепт baseline находятся в рабочей папке этапа.
+
+EditorPIEReport прошёл оба теста: общий pipeline и настоящая PIE-сессия с проектным
+Pawn. Проверка обнаружила ссылку managed presenter на CDO после PIE-дублирования;
+поле Presenter исправлено на Instanced. Теперь проверяются фактический Outer=Player,
+создание outliner и acquire/release lease. Матрица повторена после исправления;
+прежние native-fixture проверки ошибку дублирования не исключали.
+
+DIVERuntimeDev дополнительно ограничен TargetAllowList=Editor. В установленном
+UE Development Engine WITH_UNREAL_DEVELOPER_TOOLS включён независимо от no-dev Game
+target; без ограничения packaged exe пытался загрузить исключённый модуль.
+Та же проблема подтверждена для исходного GRIPRuntimeDev descriptor. Рабочий GRIP
+не менялся: policy применяется только к копии изолированного acceptance host,
+доказательства — release-host-descriptor-policy.json и сохранённый лог отказа.
+
+Девять чистых Win64 пересборок прошли: Editor Development, Game Development и
+Game Shipping × GRIP on/off/absent. Проверены Core/Runtime imports, no-GRIP generated
+code, отсутствие dev/editor modules в Game link response и отдельный public consumer.
+Все три host используют побайтно одинаковые Source/Config/Content/descriptor DIVE.
+Общие runtime-наборы — по 61 тесту без Fail/NotRun; финальные отчёты связаны manifest.
+
+Четыре cook/package + запуска exe Development/Shipping on/off прошли с native control,
+Demount/Install, monitor/outliner, real grab либо MissingBackend. Runtime-parent Blueprint
+fixtures прошли создание и fresh-process reload/recompile, затем cook и исполнение
+bytecode из каждого packaged exe. Проверены точные legacy/typed события и readonly
+capability refusal. Это не Editor-Cmd -game вместо packaged запуска.
+Реальная Map_KDP прошла cook: 1645 пакетов, 0 ошибок, 14 предупреждений сторонних
+Quinn PoseAssets; 1637 cooked, 8 исключены целевой платформой, incremental skip=0.
+
+Ручная оценка удобства и проверка VR в физическом шлеме остаются приёмкой владельца.
+
+## Текущая реализация и открытые границы
+
+DIVE состоит из шести модулей, включая внутренний Bridge. Immutable definition,
+execution/strategy и device-owned topology/rest/Part state разделены. Общий Prepare
+и world claims arbiter защищают полный набор ресурсов между hosts/devices.
+
+Controls работают в parent/socket frame без Begin physics conversions и остановки
+корпуса. Release сохраняет payload как сваренную сборку одного физического root;
+Install восстанавливает весь baseline и откатывает все members при apply failure.
+Domain readout содержит current/min/max отдельно. Мониторная сессия принадлежит
+LocalPlayer (UDIVEMonitorSession), UMG/input lease — managed UDIVEMonitorPresenter.
+Статeless UDIVESessionSubsystem сохранён только для legacy query consumers.
+
+Bridge использует явный instanced provider и Rig reference, typed DriveHandle,
+pre-grab Part reservation, проверяемый lease/Feed и согласованный handoff. Физика,
+grab policy и Hand implementation остаются в GRIP; его исходники не менялись.
+
+Автоматическая часть блока 5 выполнена по выпускному срезу выше. Открыта приёмка
+владельцем удобства на пользовательских устройствах и в физическом VR host.
+Legacy serialized shells сохранены для загрузки прежних packages; production debug
+implementations из них удалены. Проверенные сценарии и assets не означают сертификацию
+любого другого контента, meshes/materials или hardware host.
+
+## План закрытия эталона — перепроверен 22.11.2026
+
+Это канонический план реализации оставшегося, не новый архитектурный контракт.
+Пять областей сохранены: 1 — execution, 2 — topology/controls, 3 — Player/presenter,
+4 — Bridge, 5 — Editor/выпуск. Область 1 закрыта пакетами 1А + 1Б. Runtime-проход 2Б/3/4 описан в конце документа; автоматическая часть 5 завершена, приёмка владельца открыта. Упаковочный
+перенос Bridge завершён; переписывать его обратно в отдельный plugin не требуется.
+
+**Порядок пакетов: 0 → 1А → 2А → 1Б → 2Б → 3 → 4 → 5.**
+Типы/диспетчер вводятся до topology, но полный prepare/claims — после неё:
+resource identities и revisions должны происходить из зарегистрированного устройства.
+Иначе новый протокол повторит нынешнюю pointer-only модель и потребует замены.
+Каждый пакет заканчивается сборкой, адресными regression tests и полным существующим
+набором на его source snapshot. Следующий пакет не закрывает упавший gate предыдущего.
+
+### 0. Закрепить регрессии и проверить владельца executor
+
+Статус: закрыт 22.11.2026 сборкой и полным прогоном на host/KDP. Постоянные
+Ownership/StaleDefinitionSource tests подтверждают gate ниже; evidence — раздел
+«Исправления ownership и очереди». Первоначальные диагностические падения сохранены.
+
+- Связать executor с его owning Inspectable: Begin/Evaluate/Update/End проверяют
+  device/world/owner, чужое устройство не получает execution или claim. Не доверять
+  переданному Device при маршрутизации End; authoritative owner берётся из handle.
+- CrossExecutionUpdate закреплён в постоянном CommandQueue regression пакета 1А.
+  Исправление использует общий dispatcher Update/End/invalidation; отдельного второго
+  механизма deferral не добавлено.
+- После GetDefinitionSource повторно проверить источник в FindOwningBinding:
+  потерянный source не должен совпадать с nullptr в Binding.Actions.
+- Перенести диагностические tests в RuntimeDev как постоянные regressions;
+  проверять фактическую runtime strategy/record и cleanup, а не исходный template.
+
+Готово: ExecutorOwner и новый stale-source regression проходят; неверный owner не
+запускает hook, не резервирует ресурс; ordinary End не оставляет execution активным;
+stale source с пустым slot не разрешает binding. Существующие 26 tests не регрессируют.
+CrossExecutionUpdate также закрыт последующим command-drain изменением пакета 1А;
+пакет 1А затем закрыт typed protocol/BP fixture проходом ниже. Пакет 1Б завершил этап 1; проверенный результат описан ниже.
+
+### 1А. Типизированные контракты и единый диспетчер
+
+Статус: закрыт как протокол действий 22.11.2026. Реализованы typed Prepare/Submit,
+host-bound handles/results, queued Start, terminal events, execution hook API и совместимые
+legacy/K2 adapters; проверены native и настоящие saved/reloaded Blueprint fixtures.
+Пакет 1Б подключил compiled Part/resources/revisions, capabilities и единые
+structural reasons к topology 2А и завершил этап 1. Переходы самой камерной сессии — пакет 3.
+
+Область: DIVECore types/definition, DIVERuntime executor/execution, adapters
+Inspectable/Session, event bindings DIVERuntime и K2/compiler DIVEUncooked.
+
+- Ввести PreparedInvocation, Availability, ActionResult, ExecutionHandle и EndReason
+  по ARCHITECTURE §§5,8,9. Handle включает device epoch, sequence и host identity.
+  Причины различают Busy/ConditionFailed/TargetLost/DeviceLost/StaleHandle/
+  TopologyMismatch/MissingBackend/MissingRest/InvalidHost/LeaseDenied/LeaseLost,
+  AmbiguousTarget и AlreadySeated; bool-обёртки только переводят результат.
+- Команды действий Begin/Update/End/invalidation, в том числе из session callbacks,
+  проходят один executor; собственные Starting/Ending камерной сессии переводятся в пакете 3:
+  deferred команда повторно проверяет generation/revision/owner при извлечении.
+  Queued/accepted request не выдаётся за committed success. Cancel сильнее pending commit;
+  terminal handle не запускается повторно. End из callback не выполняет nested cleanup.
+- Доставлять InstantCommitted/GestureStarted/ValueChanged/GestureEnded с readonly
+  context/handle и причиной. Финальная доставка удерживает execution; Press 1/0
+  и восстановленное cancel value публикуются в определённом порядке ровно один раз.
+- Закончить разделение authoring/definition/execution BP: editable settings не служат
+  runtime hooks; mutable context не лежит на Catalog/template. Кэш evaluator не
+  допускает runtime мутаций definition. Сохранить один authoring BP на простое действие.
+- Старые semantic API и K2 nodes — временные forwarding adapters с проверяемой
+  миграцией, без второго executor/владельца state. Подготовить минимальный BP fixture
+  старого события и нового typed события уже в этом пакете, не ждать финального cook.
+
+Готово: CrossExecutionUpdate выполняет B.Update ровно один раз после выхода из A,
+а не внутри A callback. Также restart из Started/ValueChanged/Ended, self-complete Begin, failed Begin,
+recursion A→B→A, отмена во время prepare/dispatch, GC и listener removal не оставляют
+slots/claims/subscriptions; stale/foreign host handles отклоняются; события не теряются
+и не удваиваются. BP fixture компилируется и reload сохраняет binding. Typed resource
+resolution проверен в пакете 1Б; наличие типов само по себе не закрывает этап 1.
+
+### 2А. Регистрация, compiled topology и стабильные ресурсы
+
+Статус: закрыт как регистрация/компиляция topology 22.11.2026. Source snapshot,
+семь новых runtime regressions и границы проверки — раздел «Проверенная регистрация
+и topology». Выпускные gates, подготовка/claims 1Б и controls/Disposition 2Б этим
+не закрываются. Runtime и placed-instance validation/Scan вызывают общий compiler;
+полная authoring Preview и reason UI остаются пакетом 5.
+
+Область: DeviceRuntimeState/Inspectable, Binding/TargetQuery, DIVEDisassembly,
+новый weak world registry и общий compiler для runtime/Editor.
+
+- Ввести Register/Unregister/NotifyExternalChange и epoch зарегистрированного lifetime.
+  Создавать topology, baseline rest/parents/socket/physics profile до первой операции.
+  Unregister снимает reverse-index, завершает свои executions и инвалидирует handles;
+  reconstruction получает новую эпоху. Обычный совместимый rebind не сбрасывает sequence.
+- Скомпилировать component index с actor/path identity, resolved queries, Part records,
+  root/payload/independent membership, forward/reverse Holders и resource aliases.
+  Demount с несколькими matches требует явный Root query. Удалить min attach-depth
+  выбор и пересборку membership из уже отсоединённой сцены.
+- Один Threaded binding на N болтов даёт N частей, а не одну shared запись. Aggregate
+  resource set включает затрагиваемые controls/parts/body aliases. Проверить cycles,
+  overlap, missing matches, duplicate IDs, foreign components и ambiguous DriveTarget.
+- Публиковать topology/state/presentation revisions раздельно. Rebind сначала строит
+  candidate snapshot, затем атомарно переносит совместимые Part records/committed
+  controls. TopologyMismatch сохраняет прежний state без частичного применения.
+- World registry хранит только weak primitive → device epoch/PartId; камера/input
+  и второй mutable device state туда не переносятся. Внешние изменения уведомляются;
+  неучтённая мутация останавливает затронутые операции до успешного rebind.
+
+Готово: detached/Stash roots, child actors с одинаковыми mesh names, удалённый parent,
+перестройка actor, compatible/incompatible Catalog replacement и внешний detach
+дают определённые результаты. Compile/invalid candidate не меняют сцену. Reverse-index
+не удерживает уничтоженное устройство. Predicate использует один compiled snapshot.
+
+### 1Б. Общая подготовка и атомарные claims
+
+Статус: закрыт 22.11.2026 на native и saved/reloaded Blueprint fixtures.
+Подробности и границы — раздел «Проверенная подготовка и claims».
+
+Зависит от 1А + 2А. Область: executor, menu/primary/outliner и внешний host API.
+
+- Prepare один раз разрешает исходный pick, DriveTarget/PartId, capabilities,
+  structural invariants, Condition и полный affected resource set. Меню, primary,
+  outliner и Submit используют тот же availability/reason; stale menu entry готовится
+  заново. Нельзя обойти ограничения прямым native/BP Execute или unbound action.
+- Атомарно получать весь resource set до внешнего Begin; отказ одного ресурса
+  освобождает только текущую reservation, не меняет чужой owner. Для body aliases
+  одинаковое физическое тело не выдаётся разным владельцам как два разных mesh.
+- Update/End адресуются host-bound handle. Prepare/Begin failure откатывают собственные
+  snapshots; End monitor отменяет только его handles. Предоставить pre-grab reservation
+  API для пакета 4; claim физического удержания живёт до Release/подтверждённого handoff.
+
+Готово: два хоста одного control, aggregate против его child/payload, Install против
+удерживаемого тела и два устройства на ошибочно общей primitive не имеют двух mutation
+owners. Независимые resources/definitions работают параллельно. Menu/primary/direct
+Submit дают одинаковый Reason. Failed Begin/End из notification не оставляют claims.
+Этап 1 закрывается после этих tests и BP migration gate 1А, с сохранением выпускных gates 5.
+
+### 2Б. Controls, Disposition и два полных цикла Install
+
+Статус 22.11.2026: Реализован runtime-контракт controls/assembly; адресные сценарии и source proof — ниже.
+
+- Перевести Rotary/Linear/Threaded на зарегистрированный local-frame rest/control state.
+  Удалить скрытые SetMobility/UnWeld/SetSimulatePhysics из Begin. Неподдержанный профиль
+  отклоняется до изменений; движение simulating parent не останавливает его скорости.
+- Проверить geometric gesture/fallback seed/dead-zone и диапазоны. Readout передаёт
+  Current/Min/Max/Unit раздельно: диапазон 220…240 при 230 не изображается как 230/20.
+- Demount/Threaded Release действуют на compiled aggregate целиком; Release сохраняет
+  payload как сборку, Kinematic/Stash используют тот же Part state. Cancel до commit
+  откатывает свой snapshot, закрытие monitor не отменяет committed Disposition.
+- Install обращается по PartId, проверяет inverse Holders и все ресурсы/parents,
+  возвращает seated pose, collision/visibility/profile и progress=0 одним commit.
+  Attach/apply failure откатывает полный набор, а не только root.
+
+Готово: крышка + payload + минимум два болта одного binding проходят два полных цикла
+для Release/Kinematic/Stash, с ненулевым pitch и fractional turns. Проверяются смена
+Catalog, Stash→isolation→EndSession→Install, отсутствующий member/parent, удерживаемый
+aggregate, cancel и движущийся корпус. Повторный Install даёт AlreadySeated без мутаций.
+Проверять все members, velocity/profile и точные commit/value/end counts. Это закрывает
+этап 2 и ARCHITECTURE §15.5, геометрию/readout; физическая GRIP-интеграция — пакет 4.
+
+### 3. Конкретный Player, presenter и pointer pipeline
+
+Статус 22.11.2026: Реализованы LocalPlayer session, managed presenter, queued lifecycle, host input lease и fresh widget path; проверки — ниже.
+
+Зависит от typed host handles и device state пакетов 1/2.
+
+- Перенести world-singleton session state в UDIVEMonitorSession/Presenter конкретного
+  local Player/Controller. RequestInspection получает явного владельца. Удалить
+  поиск первого local PC; remote Pawn не создаёт helpers. Possession/local loss
+  закрывает прежние tokens до потери Controller.
+- Ввести host input/view lease с точным restore callback/token, исключить угадывание
+  FInputMode по cursor flags. Старый owner не восстанавливает поверх нового UI owner.
+  Camera/headless lifetimes независимы; session cleanup освобождает только своё.
+- Isolate и hover работают per-view, Stash остаётся world device state. Удалить
+  глобальное скрытие/overlay как механизм локальной изоляции.
+- На каждом актуальном sample выполнить ray→custom hit→widget movement/path→press.
+  Дать каждому presenter свой virtual user/pointer ID. Release выполняется при
+  drag cancel/mode/session/target loss. Pick fallback не проходит blocking shell.
+  Outliner читает Part state/revisions и общий Prepare, не содержит второй dispatcher.
+
+Готово: два local users на одном и разных устройствах, remote Pawn, possession,
+callback reopen/EndSession и чужой headless жест; точное восстановление view/input.
+Две реальные widget-кнопки различаются при движении панели и press в одном кадре;
+проверены drag/cancel/teardown, occlusion, external mutation hover/outliner и per-view
+isolation. Пакет закрывает этап 3, ARCHITECTURE §15.4/6.
+
+### 4. Завершить GRIP-адаптер внутри DIVE
+
+Статус 22.11.2026: Реализованы explicit provider, neutral typed drive protocol, reservation/lease/handoff и cleanup. Реальные Rig/Hand fixtures — ниже; packaged/VR остаются в 5.
+
+Зависит от 1Б (pre-grab claims) и 3 (owner/view/input tokens). Упаковку не переносить заново.
+
+- Заменить глобальный RegisterProviderClass/auto-create явным instanced provider Player.
+  Ввести neutral PrepareDrive/Begin/Update/End с typed status/opaque DriveHandle;
+  MissingBackend отказывает до создания slot/Hand/capture.
+- Фиксировать явный Rig reference + SlotId + Hand + local owner на весь handle.
+  Acquire lease предшествует transform/grab; Denied прекращает Begin. Каждый Feed
+  проверяет результат. Удалить прямой SetHandWorldTransform fallback. Пользоваться
+  переданным host ray, не повторно вычисленным другим view.
+- Подписать внешний Release/slot/Hand/target/simulation loss; отслеживать отдельные
+  drive и grab generations. Использовать публичные Rig lease и grab-state events
+  GRIP, не private storage. Unknown ownership не разрешает Release чужого grab.
+  Handoff передаёт Part claim согласованно, без окна свободного Install между owners.
+- Сохранить policy commit/cancel: cancel не телепортирует тело и сохраняет velocity;
+  очистка proxy/manual-rotate/capture касается только tokens текущего handle.
+  Повторный End идемпотентен. Pre-grab entry point обязателен для интегрированных hosts;
+  прямой обход GRIP API не получает обещания взаимного исключения.
+
+Готово: реальные Rig/Hand/body fixtures проверяют Denied, Feed invalidation,
+preemption/handoff на той же Hand/цели, внешний Release, missing simulation,
+Rig/Hand removal, remote/local/possession, mode switch и повторный Begin/End.
+Fake provider tests не засчитываются за эти сценарии. Нейтральная reflection/private
+link граница сохраняется; public consumer и GRIP absent/on/installed-disabled сборки
+повторяются на финальном Source. Этап 4 закрывает ARCHITECTURE §15.2/7.
+
+### 5. Editor, миграция, выпуск и измерения
+
+Статус 23.11.2026: автоматизируемые пункты выполнены и проверены выпускным срезом
+в начале документа. Открыта ручная приёмка владельцем; карточка до неё не архивируется.
+
+Validation/Preview подключать к compiler/Prepare с пакетов 2А/1Б; финальная приёмка
+этого пакета выполняется после 2Б/3/4. Не создавать второй авторский Part Graph.
+
+- Один resolver/validation pipeline для DataValidation/Scan/Preview, одинаковые
+  IDs/reasons/physics/root/backend/input/widget ошибки. Preview показывает effective
+  primary, target/root/payload, Holders/held-by и причину недоступности.
+- Вынести Delete/Simulate/debug implementation и defaults в RuntimeDev. Production
+  Catalog не содержит dev actions; opt-in Legacy не становится production input path.
+  Сохранить нужные serialized aliases/migration и проверить старые Content assets
+  UE средствами в копии, без текстовых правок .uasset.
+- Compile/reload fixture со старыми action/value K2 bindings и новым typed lifecycle,
+  проверить ровно один вызов после recompile/reload, отсутствие потерянных параметров.
+  Отдельно проверить фактические DIVE-dependent BPs/карты KDP; список проверенных assets
+  сохраняется. Старые adapters удалять только после подтверждённого перевода потребителей.
+- На одном финальном snapshot выполнить девять clean Win64 сборок: Editor Development,
+  Game Development, Game Shipping × GRIP absent/enabled/installed-but-disabled.
+  Game собирается без RuntimeDev; enabled DIVE сам не включает GRIP. Для no-GRIP
+  проверить generated code/imports и Interact + MissingBackend без side effects.
+  Public consumer проверяет production заголовки/Build.cs без случайных transitive deps.
+- Cook/package Game Development/Shipping с GRIP off/on; запустить packaged smoke
+  осмотра, typed events, control, Demount/Install и backend refusal/real grab.
+  Editor-Cmd -game не считается Game/packaged. Ручной Editor/PIE, monitor input и
+  реальный VR host проверяются отдельно; в VR подтверждается headless contract,
+  OpenXR/world UI/haptics остаются у внешнего host по ARCHITECTURE §1.
+- Измерить menu-open, outliner rebuild, idle/active CPU на 10/100/1000 primitives.
+  Для каждого workload зафиксировать anchors/bindings/depth, частоту external mutations,
+  UE/build/config, машину, warm-up, число samples и p50/p95 в мс. Отдельно считать
+  query/snapshot rebuilds и invalidation cost: один operation snapshot не доказывает
+  ускорения кадра. Сопоставить одинаковые workload до/после, сохранить сырые измерения;
+  процент/поддерживаемый масштаб без замеров не заявлять.
+
+Готово: все девять пунктов ARCHITECTURE §15 имеют evidence на финальном source snapshot,
+без skipped веток, открытых обязательных сценариев и противоречащих статусов. Manifest
+включает Source/Config/descriptors, host/target settings, commands, binaries/reports hashes,
+среду, workload и границы; прежний PASS не переносится на изменённый код автоматически.
+После приёмки обновить QUICKSTART/TESTING/IMPLEMENTATION, краткую базу и закрыть существующую
+карточку по MAINTENANCE. До этого задача остаётся активной; коммиты/push отдельно не поручены.
+
+## Выполненный этап 20.11.2026
+
+Bridge Source перенесён в `Source/DIVEGRIPBridge`; /Script/DIVEGRIPBridge сохранён.
+Отдельный descriptor выведен из обнаружения как `.uplugin.retired`, его `.git`
+сохранён. До переноса сохранены вся dirty/untracked рабочая копия и полный Git bundle.
+KDP.uproject включает GRIP явно вместо отдельного plugin reference.
+
+В изолированном host из рабочего Source прошли Win64 Editor Development сборки:
+GRIP отсутствует, включён, установлен/отключён. Без GRIP DLL Bridge не импортирует
+GRIPCore/GRIPRuntime. Отдельный consumer с единственной gameplay dependency
+DIVEGRIPBridge компилирует публичный provider header без прямой GRIP/DIVERuntime dependency.
+Это упаковочная проверка, а не приёмка физического захвата, BP assets или cook.
+Сам рабочий `KDPEditor Win64 Development` также успешно собран после переноса;
+Editor перед сборкой был закрыт. Оба новых теста повторно прошли на рабочем
+KDP `/Engine/Maps/Entry -game -NullRHI`: 2 Success, без предупреждений и skip.
+
+Два новых теста `DIVE.Execution.ReentrantTermination` и `DIVE.Execution.SessionCallbacks`
+прошли в UE 5.8 Editor-Cmd `-game -NullRHI`, без пропусков: отмена Begin/Update,
+recursive End, два хоста одного instance, session-close из Begin/Executed/lifecycle,
+смена Interact→Physical и удаление устройства. Исходный набор до реализации не был
+зелёным: BaselineReport фиксирует шесть падений. При переносе state исправлены
+fixtures: отдельный неснимаемый device root; непрерывные четверти оборота вместо
+неоднозначного скачка 0→180/360°; camera cache обновляется перед синхронной проекцией.
+Старое ожидание отдельного rest на каждом action заменено проверкой общего device state.
+Проверка WidgetComponent больше не допускает успешного пропуска основной assertion.
+
+`DIVE.DeviceState.InstallationLifetime` проверяет два болта одного binding,
+независимые записи/Install, seated-позу до выкручивания, zero progress при замене action
+и нулевом pitch, обратные Holders и отсутствие частичной установки при потере родителя.
+ApplyInstall сначала планирует весь порядок, отклоняет missing parents/cycles до мутации,
+проверяет Attach и откатывает snapshots при отказе. Полная physics/lease/claims приёмка
+этим тестом не покрывается.
+
+## Проверенная регистрация и topology — 22.11.2026
+
+Пакет 2А реализован поверх протокола 1А. HEAD DIVE прежний
+5d66460e2fae86d1fff93ccba8c1d516e24d33f0 + унаследованная рабочая копия + этот
+проход; коммитов/push нет. Исходники GRIP и пользовательский Content не менялись.
+
+- Inspectable регистрируется в BeginPlay; публичные RegisterDevice, UnregisterDevice,
+  NotifyExternalChange, RebindDevice и SetActionCatalog доступны native/BP. Для
+  процедурного host сначала заканчивается construction/authoring, затем RegisterDevice.
+  Executor регистрирует ещё не зарегистрированное owning устройство до первого host;
+  ownerless native geometry/protocol fixtures не являются зарегистрированной сценой.
+- FDIVECompiledDeviceTopology хранит weak component index с полным actor/component
+  path, отдельные opaque Part IDs, semantic anchor snapshot, resolved authoring queries,
+  root/payload/independent membership, forward/reverse Holders и resource/body aliases.
+  Один Threaded binding создаёт N Part records для N болтов. Runtime PartId не равен
+  semantic Anchor PartId; GUID имеет смысл только вместе с DeviceEpoch.
+- Binding.Root — явный FDIVETargetQuery. При единственном Demount target допустим
+  пустой Root; при нескольких нужен ровно один root внутри Targets. Min attach-depth
+  heuristic удалён. Непустой DriveTarget также обязан разрешаться ровно в один компонент;
+  выбор «ближайшего» mesh по текущему attachment удалён. Повторяющиеся mesh names
+  child actors не совпадают по ComponentKey; неоднозначный authoring требует уникальных
+  tags/semantic IDs либо точного component path для запроса текущего lifetime.
+- Compiler проверяет structural IDs/matches, duplicate IDs, конфликтующих владельцев,
+  aggregate overlap, ambiguous root/drive, missing Holders и циклы. Он не меняет сцену
+  и не публикует частичный snapshot. Runtime и placed-instance validation/Scan используют
+  одну функцию Compile; финальная интерактивная Preview остаётся пакетом 5.
+- Baseline rest, parents/socket, collision/hidden, mobility/simulation/auto-weld/profile
+  фиксируются при регистрации до первой операции. CaptureInstallation у зарегистрированного
+  устройства только возвращает совместимую существующую запись; поздняя фиксация уже
+  изменённой позы запрещена. Registry и snapshot не держат сильных scene references.
+- Detached/Stash members, в том числе из child actor, остаются в device snapshot.
+  Demount/Threaded membership, queries, semantic lookup, inverse Holders и registered
+  outliner читают его вместо повторной сборки attachment. Логическое Seated/Demounted
+  берётся из device record. Controls пока сохраняют legacy geometry/physics conversion;
+  полный переход на целевые profiles/local frames и aggregate Disposition — пакет 2Б.
+- Compatible Rebind/SetActionCatalog сначала строят candidate, затем публикуют его
+  и reverse index. Part IDs, baseline, committed controls/disposition, DeviceEpoch и
+  execution sequence сохраняются. Несовместимый SetActionCatalog оставляет прежний
+  Catalog, snapshot и исполнимые bindings. Для прямого native/authoring изменения
+  текущих Bindings нужен RebindDevice: его отказ сохраняет прежний state и блокирует
+  операции до исправления candidate, не выдаёт частично изменённый authoring за валидный.
+- Unregister закрывает свою камерную сессию и все execution hosts, после cleanup снимает
+  reverse index, очищает state и меняет epoch. При вызове из Begin/Update/End hook epoch
+  живёт до выхода из hook и terminal cleanup; новые hosts в этом интервале запрещены.
+  Новый registered lifetime имеет новые epoch/Part IDs; старый handle получает StaleHandle.
+- NotifyExternalChange помечает topology dirty и отменяет executions. На границах
+  Prepare/Update и idle monitor проверяются weak members и parent/socket projection;
+  неожиданный detach завершает затронутую операцию с TopologyMismatch. Rebind не
+  узаконивает случайно отсоединённый seated member: проекцию надо восстановить либо
+  явно начать новый registered lifetime. Произвольные изменения tags/physics/authoring
+  требуют notification; универсальное обнаружение любых внешних записей не обещается.
+- Topology/state/presentation имеют отдельные revisions. UDIVEWorldRegistrySubsystem
+  не тикает и хранит только weak primitive → device/epoch/PartId. Blueprint/native
+  discovery не переносит туда камеру, input или второй mutable state. Чужое устройство
+  не может перезаписать зарегистрированного владельца primitive.
+
+Приёмка именно этого Source: **42 tests на host и 42 на KDP**, в каждом 41 Success +
+1 SuccessWithWarnings (ожидаемый PawnPhysicalDrive.Resolve ambiguity), 0 Fail/NotRun/skip.
+Семь новых DIVE.Topology.* проверяют registration/baseline/epochs/stale handles,
+atomic invalid candidate, detached migration/notification, Holders cycle/reverse edges,
+weak registry/GC/ownership conflict, compatible/incompatible Catalog replacement,
+child-actor identity и deferred retirement, реальные welded body aliases и lost parent.
+Сохранены native/protocol regressions и настоящий fresh-process BP reload/recompile gate.
+
+Host Editor Development и KDPEditor собраны; Game Development/Shipping с GRIP on также
+собраны без RuntimeDev/Uncooked/Editor (проверены link response files). Installed UE
+host-only no-dev/DirectShow workaround остаётся тем же, что описан в срезе 1А ниже.
+Compile/link не засчитывается за cook/packaged. Полная optional матрица и реальный
+GRIP/VR не повторены этим проходом.
+
+Evidence: KDP Saved/DIVE-Implementation-2026-11-20-01a1f4c8/:
+before-topology.zip, topology-source.zip/topology-verification.json;
+topology-complete-host-build.log, TopologyCompleteHostReport/index.json;
+topology-complete-kdp-build.log, TopologyCompleteKDPReport/index.json;
+topology-game-development-build.log и topology-game-shipping-build.log.
+SHA связывают Source/Config/descriptors, targets, binaries, reports и imports.
+Ранние topology regression/build attempts сохранены как диагностические срезы.
+
+Этот срез 2А исторический; текущие claims и проверенный Source описаны ниже.
+Следующий обязательный пакет после 1Б — 2Б, затем 3 → 4 → 5.
+
+## Проверенный execution-механизм — 22.11.2026
+
+Промежуточный срез пакета 1А до registered topology. Его конкретные 35-test отчёты
+относятся к Source того прохода; срез 2А с 42 tests описан выше; тогдашний 1Б — ниже.
+
+Пакет 1А завершён на native/script API и BP fixtures; это не приёмка всего эталона.
+Текущие объявления — DIVECore/Public/DIVEActionProtocol.h, DIVEActionDefinition.h и
+DIVERuntime/Public/DIVEActionExecutor.h, DIVEActionExecution.h.
+
+### Владельцы и снимки
+
+Authoring Catalog/Bindings компилируются в immutable UDIVEActionDefinition. Параметры
+не получают World даже через цепочку Outer. Executor кэширует по одному evaluator на
+текущую definition/configuration revision, без UObject на каждый hover/tick. Runtime
+mutation authoring action вступает в силу после InvalidateDefinitions/rebind. При смене
+revision старый кэш не используется новым запросом, даже внутри callback до drain.
+
+Execution Outer=Executor, strategy Outer=Execution. Executor держит активный/queued record
+до окончания финальной доставки; weak receipts не создают бесконечной terminal history.
+Typed queued request получает handle сразу, а strategy создаётся только при фактическом
+Start по той же definition, по которой прошла повторная проверка. GetAction до Start
+возвращает nullptr. Legacy immediate slot публикует strategy до внешнего Begin hook.
+
+FDIVEActionContextSnapshot хранит scene references как weak и разрешает их только для
+синхронного hook/event. Подготовленный запрос не удерживает target от GC. Поля context
+в событии — отдельный снимок; сохранение сильных ссылок слушателем является его выбором.
+Persistent rest, committed controls, installation records, epoch/sequence принадлежат
+UDIVEDeviceRuntimeState. DeviceEpoch пока lifetime state UObject; формальная регистрация
+и reconstruction topology затем реализованы в 2А (см. проверенный срез выше).
+
+### Публичный протокол
+
+Один native/BP host регистрирует UObject-владельца через RegisterHost. Повторная
+регистрация живого owner идемпотентна; ReleaseHost отменяет только его queued/active
+operations. Новая регистрация после release получает новый HostId. Host handle и receipt
+содержат DeviceEpoch; receipt также содержит sequence/HostId и opaque weak record.
+Чужие/изменённые/stale handles отказывают; завершённый handle не возобновляет execution.
+Собранный GC terminal record даёт StaleHandle. API обращения к состоянию — game thread.
+
+Подписку установить **до** Submit: instant может завершиться внутри вызова. Для одного
+consumer выбрать один router — Executor.OnActionEvent или Inspectable.OnActionEvent.
+Внешнему host для terminal device-loss подходит executor router: удалённый device BP
+не становится адресатом callbacks после своего уничтожения.
+
+```cpp
+auto* Executor = Inspectable->GetActionExecutor();
+const auto Host = Executor->RegisterHost(this);
+const auto Prepared = Inspectable->PrepareAction(Host, Action, Context);
+const auto Result = Executor->Submit(Prepared);
+```
+
+Prepare возвращает readonly Availability, weak original/resolved context и configuration
+revision. Submit/фактический Start повторно проверяют request. Queued — принятие в очередь,
+не успешный Begin/commit. UpdateAction/EndAction используют Host + Handle; GetActionResult
+даёт текущий status/reason, GetExecution — record при действующем receipt. При shutdown
+host вызывает ReleaseHost; потеря owner/target/world дополнительно обнаруживается
+lifecycle ticker без обязательного следующего Update. Тикер существует только пока есть
+pending/active operations. Это не Player input tick и не постоянный world registry.
+
+В Begin/Update/End strategy получает свой record через Get Outer Object → Cast to
+DIVEActionExecution. GetHost/GetHandle/GetContext дают identity и снимок; RequestEnd
+адресует только этот record. RequestEnd(true) в успешном Begin выполняет commit после
+hook; End(true) queued request разрешает Begin и немедленное завершение. End(false)
+до Start отменяет request без hooks. Cancel имеет приоритет над pending commit.
+
+### Очередь и события
+
+Start/Update/End/invalidation используют один command drain. Команда не хранит ссылку
+на внешний Slot, в dispatch удерживается локальный strong record. Перед применением
+проверяются owner/phase/liveness. A→B→A update chain отклоняется как ReentrantCommand.
+Повторный End идемпотентен; устаревшие updates после End/invalidation не применяются.
+Cooperative budget 256 команд уступает следующему core ticker, не теряя оставшиеся
+requests. DeviceLost закрывает вход новых requests и синхронно дренирует конечную cleanup
+очередь до возможного GC; 300 pending starts проверены без вызова их Begin.
+
+События: GestureStarted, ValueChanged, GestureEnded, InstantCommitted и Rejected.
+Values из Starting буферизуются до успешного Begin. Press: Started → 1 → 0 → Ended;
+failed Begin не публикует частичный Press1, но выполняет cleanup. InstantCommitted
+наблюдает terminal Completed и освобождённые claims. Queued отказ/отмена до Begin
+публикуется как Rejected с terminal result; GestureEnded относится к принятому жесту.
+Старые OnActionExecuted/OnActionValueChanged и K2 filters сохранены без template fan-out.
+
+Legacy bool Begin по-прежнему отклоняет повторный вход: queued outcome выражается через
+Submit/Result. Его bool сохраняет смысл принятого hook, не заменяет terminal status.
+GetAllActionInstances/FindActionInstance возвращают authoring prototypes;
+GetActiveActionExecution описывает legacy slot. Для typed операции использовать
+GetExecution(Host, Handle), не искать единственный active action на всём устройстве.
+Camera legacy adapter регистрируется отдельным session host; EndSession освобождает
+его operations и сохраняет чужие headless handles. Сам world-singleton presenter ещё
+не заменён per-Player реализацией.
+
+### Открытые границы
+
+Историческая граница 1А: pointer/device claims и отсутствие capabilities устранены
+пакетом 1Б. Полный перевод пользовательских BP/карт KDP, cook/packaged, VR и GRIP
+ownership остаётся непринятым. Typed K2 PartId filtering, per-Player presentation и
+provider lifecycle завершаются пакетами 3–5. Strategy хранит состояние одного запуска;
+доменное состояние пользовательского действия принадлежит устройству/проекту.
+
+### Проверки и evidence
+
+Final Source: 35 tests в UE 5.8 offscreen game world на isolated host и KDP —
+34 Success + 1 ожидаемое предупреждение provider ambiguity, 0 Fail/NotRun/skip.
+Помимо прежних regressions добавлены DIVE.Protocol.HostHandlesAndQueue,
+ValuesAndTerminalOrder, CooperativeDispatch, IdleLossAndDeviceTeardown,
+CallbackRestartAndRevalidation и BlueprintCompileReload. Проверены early/self commit,
+queued cancel/Busy/target GC, Started/ValueChanged/Ended restart, listener removal,
+worker refusal, idle losses, teardown 300 requests и rebind внутри callback.
+
+Blueprint fixture — настоящий BP Begin override и BP передача opaque Prepared/Result,
+старые K2 Action/Value и typed component event. Save/load/recompile выполняет UE;
+повторная загрузка в новом процессе проверяет binding/class/параметр до любой настройки
+тестом. За два выполнения после recompile события не удваиваются. Fixtures живут только
+в Saved/DIVEProtocolBlueprintFixtures, mount /DIVEProtocolAudit, parent scaffold в
+Uncooked; это не packaged fixture и не массовая миграция Content KDP.
+
+Final Editor host/KDPEditor и Game Development/Shipping с GRIP on собраны. Game link
+response не содержит RuntimeDev/Uncooked/Editor. У установленного UE Development
+предсобранный AVIWriter требует DirectShow при no-dev target: только Saved host имеет
+явные bBuildDeveloperTools=false, bOverrideBuildEnvironment=true и эту статическую
+dependency. Engine/DIVE Build.cs и рабочий KDP target ради обхода не изменялись.
+Первый autogenerated Game build с RuntimeDev и промежуточный link failure не используются
+как no-dev acceptance. Полная optional GRIP матрица на этом Source не повторена.
+
+Evidence: Saved/DIVE-Implementation-2026-11-20-01a1f4c8/:
+before-typed-protocol.zip, typed-protocol-source.zip, typed-protocol-verification.json;
+typed-protocol-complete-host-build.log, TypedProtocolCompleteHostReport/index.json,
+typed-protocol-complete-kdp-build.log, TypedProtocolCompleteKDPReport/index.json,
+typed-game-nodev-development-complete-build.log, typed-game-nodev-shipping-complete-build.log.
+Manifests включают Source/Config/descriptor, host targets/settings, link rsp, binaries,
+BP packages и отчёты. Предыдущие 25/26/29/33/34-test Source snapshots — история.
+
+## Исправления ownership и очереди — 22.11.2026
+
+Исторический промежуточный срез до полного typed protocol выше: пакет 0 выполнен,
+пакет 1А на тот момент начат. DIVEActionExecutor проверяет свой Outer/Device,
+совпадение world зарегистрированного устройства и согласованность SourceComponent/
+DeviceHost до создания execution/claim и вызова hooks. Для native без-world fixtures
+допускается явный действующий World; это не регистрационный lifecycle эталона.
+CanExecute/GetDisplayState проходят ту же проверку. FindOwningBinding повторно
+проверяет source после GetDefinitionSource, поэтому null template не совпадает
+с пустой Actions-строкой. Update/End adapters маршрутизируются по execution Outer,
+не по переданному Device или mutable Slot.Inspectable hint; foreign executor
+не получает права завершить чужой record.
+
+Единый command drain обрабатывает Update/End/invalidation. Очередь хранит weak execution
+и копию frame, не ссылку на внешний Slot. Перед применением повторно проверяются
+phase/owner/target; активный массив удерживает record, локальные strong guards защищают
+GC во время dispatch. End coalesces, cancel сильнее commit; pending End/invalidation
+подавляет stale Update. Invalidation сначала latch-ит отмену, чтобы unfinished Begin
+не сообщил успех, а cleanup/cache reset выполняет после callback. Снимок команды
+копируется перед hooks, которые способны перевыделить очередь. Weak update lineage
+отклоняет self/cyclic legacy Update, включая A→B→A; обычный B.Update доставляется один
+раз после A callback. Начало из legacy bool API всё ещё не queued Start.
+
+Три постоянных теста добавлены в DIVEExecutionOwnershipTests.cpp:
+Ownership, StaleDefinitionSource, CommandQueue. Покрыты foreign Device/SourceComponent/
+actor/world, authoritative End/Update при неверном или отсутствующем hint, повторное
+использование claim, настоящий GC потерянного source, deferred B.Update + GC,
+A→B→A, cancel-over-commit, подавление Update после End/invalidation и cleanup count.
+Существующие assertions сохранены. Промежуточный ownership-срез прошёл 28 tests в
+host и KDP; после command drain финальный Source прошёл 29: 28 Success + 1 ожидаемое
+предупреждение неоднозначности provider, 0 Fail/NotRun/skip, в обоих offscreen viewport.
+UE 5.8 Editor Development build host и рабочий KDPEditor успешны; Editor перед сборками
+KDP закрыт. Это не Game target/cook/packaged/real GRIP/VR приёмка.
+
+Evidence в Saved/DIVE-Implementation-2026-11-20-01a1f4c8/:
+before-owner-fix.zip, ownership-source.zip/ownership-verification.json (срез 28 tests),
+command-queue-final-build.log, CommandQueueFinalReport/index.json,
+kdp-command-queue-final-build.log, KDPCommandQueueFinalReport/index.json,
+command-queue-source.zip и command-queue-verification.json. SHA связывает актуальный
+Source, конфигурацию и отчёты; ранние 26/28/29 прогоны относятся к своим срезам.
+
+Этот промежуточный срез затем заменён typed protocol и registered topology выше.
+Подготовка/resources/claims 1Б не закрываются успехом lifecycle и topology regressions.
+
+## Перепроверка реализации — 22.11.2026
+
+Исторический срез перед исправлениями ownership/очереди выше. Падения ниже устранены
+в постоянных regressions; результаты/логи отрицательного воспроизведения сохранены.
+
+Все 122 Source-файла совпали по SHA-256 с execution-isolation-verification.json.
+Рабочие Source/Config/descriptors и UE assets при этой перепроверке не изменялись.
+На неизменённых KDP binaries повторён полный DIVE. offscreen набор: 25 Success +
+1 ожидаемое предупреждение, 0 Fail/NotRun/skip. Recheck20261122Report подтверждает
+прежние сценарии; это не доказательство непроверенных веток.
+
+**Два новых диагностических теста упали в отдельном Saved host:**
+
+- DIVEAudit.ExecutorOwner: executor устройства A принимает Begin с устройством B;
+  обычный End через B маршрутизируется к другому executor и оставляет execution активным.
+  Begin проверяет Context.SourceComponent против аргумента Device, но не против своего Outer.
+  Основание: DIVEActionExecutor.cpp Begin/End и DIVEActionExecution.cpp routing.
+- DIVEAudit.CrossExecutionUpdate: A.Update callback вызывает B.Update немедленно внутри
+  себя. Update проверяет bDispatching только текущего execution, тогда как Finish
+  использует общий IsDispatching. Отложенный End не означает единый queued protocol.
+
+Это подтверждённые дефекты публичного C++ API, а не провал штатного прогона из 26 tests.
+Поведение штатных menu/Session entry points в первом сценарии не объявляется сломанным:
+они получают executor от того же Device. Общая гарантия ownership шире их текущего пути.
+На момент этого диагностического среза production Source ещё не исправлялся.
+Последующие исправления и новый положительный прогон описаны выше.
+
+По коду дополнительно выявлен stale-source edge: FindOwningBinding проверяет Action
+до GetDefinitionSource, но не после него. Потерянный source может совпасть с пустым
+элементом Binding.Actions. Это вывод по коду; отдельным UE сценарием он ещё не проверен.
+
+Подтверждены реальные результаты выполненного: внутренняя упаковка моста,
+definition/strategy separation, device-owned rest/Install, executor lifetime и
+проверенные End callbacks. Уточнение: definition сейчас компилируется лениво, а authoring
+остаётся старым Action API; наличие wrapper не закрывает BP-модель и typed lifecycle.
+Claims сейчас только target pointer/device и не защищают aggregate/body aliases.
+Epoch пока lifetime state UObject, а не полноценная регистрация устройства.
+
+Build.cs и public header границы Core/Runtime не добавили GRIP dependencies. Но
+absent/disabled/Game/Shipping упаковочные результаты относятся к прежним срезам:
+после новых execution-классов вся матрица не повторялась. GRIP lease fallback/global
+provider, min-depth roots, Begin physics conversion, world-singleton/per-view
+ограничения по текущему Source сохраняются. План выше закрывает их явно.
+
+Evidence в Saved/DIVE-Implementation-2026-11-20-01a1f4c8/:
+audit-boundary-build.log, AuditBoundaryReport/index.json (2 Fail),
+Recheck20261122Report/index.json (26 выполнены), recheck-2026-11-22-verification.json,
+AuditProbes/DIVEAuditBoundaryTests.cpp. Диагностика добавлялась только в host и после
+запуска вынесена из его Source; production Source остался тем же. Host DLL после
+диагностической сборки содержит probe tests до следующей сборки; это не выпускной binary.
+
+## Перепроверка целевого выбора 1.1
+
+Версия 1.0 сохранена в [архиве](Archive/Target_1_0_2026-11-20/ARCHITECTURE.md).
+Отдельный plugin был выбран из-за переоценки сложности optional UHT. Эксперимент
+опроверг этот довод: нейтральный reflected shell компилируется без GRIP и не импортирует
+его DLL. Конечное решение — внутренний модуль. Прототип изменяет только копии в Saved;
+продукционный модуль затем перенесён и проверен как описано выше. Остальные этапы обязательны.
+
+## Проверенная подготовка и claims — 22.11.2026
+
+Пакет 1Б завершён. Prepare использует зарегистрированный binding/query snapshot,
+сохраняет original pick, разрешает DriveTarget/root, PartId и revisions, проверяет
+immutable host capabilities, профиль движения и структурные ограничения. Condition
+вычисляется один раз за Prepare; базовые display/CanExecute используют этот результат.
+Menu/primary/outliner и Submit получают общий Reason; Submit/queued Start повторяют
+подготовку. Unbound action и подмена публичных полей PreparedInvocation не дают прав.
+
+RegisterHost сохраняет default Mutate; RegisterHostWithCapabilities явно задаёт права
+и InputSource. Повторная регистрация того же owner не повышает права. Focus/Isolate/Admin
+требуют подходящую активную session; Physical требует backend capability. MissingRest,
+AlreadySeated/AlreadyDemounted, BlockedByHolders, UnsupportedProfile и CapabilityDenied
+различаются до Begin. Неподдержанные movable/simulation/weld профили не преобразуются
+скрытно через публичный executor; полная переработка controls остаётся 2Б.
+
+UDIVEResourceClaimsSubsystem — отдельный нетикающий world arbiter с weak receipts;
+UDIVEWorldRegistrySubsystem остаётся только discovery-индексом. Scope Control защищает
+component и canonical body alias; Part добавляет весь compiled aggregate; Device — всю
+эпоху устройства и её ресурсы. Custom action по умолчанию Part; stock Press/Rotary/Linear
+используют Control. AdditionalResources расширяют набор целыми compiled Parts.
+Все ключи приобретаются до hooks одним атомарным шагом; чужой receipt их не снимает.
+Update проверяет все заявленные Parts, включая дополнительные; неожиданная projection
+mutation завершает execution с TopologyMismatch и требует успешного Rebind.
+
+ReservePart выдаёт обычный host-bound ExecutionHandle без action strategy и публикует
+ReservationStarted/Ended. Claim живёт до EndAction/потери host/target; EndAction принимает
+явный LeaseLost/LeaseDenied. Поздний End старого handle не затрагивает преемника.
+Это готовый pre-grab API; подключение реального GRIP grab/lease ownership — пакет 4.
+
+Execute/BeginInteraction/UpdateInteraction/EndInteraction — protected override hooks,
+не BlueprintCallable. Executor вызывает их через закрытый dispatch/одноразовый guard:
+UE native event fast path сам по себе обходит ProcessEvent, поэтому один reflection guard
+недостаточен. Прямой reflective вызов отказан; native внешний вызов недоступен по C++.
+Compiler extension запрещает ручные BP call nodes; Call Parent разрешён внутри того же
+override, включая void EventGraph. Action Blueprint не содержит latent/async nodes;
+асинхронность координирует host, посылая новые команды. Имена overrides сохранены.
+Пользовательские Content assets этим проходом не мигрированы и не сертифицированы cook.
+
+Текущая рабочая копия поверх HEAD 5d66460e2fae86d1fff93ccba8c1d516e24d33f0:
+52 tests на isolated host и 52 на KDP, в каждом 51 Success + 1 ожидаемое предупреждение
+DIVE.PawnPhysicalDrive.Resolve, 0 Fail/NotRun/skip. Десять DIVE.Claims.* проверяют
+aggregate/rollback, настоящий cross-device welded body, capabilities/запрет hooks,
+structural reasons/stale Prepare, reservation lifetime, atomic arbiter/GC, дополнительные
+ресурсы/scopes, единичный predicate, BP call rejection и Parent/latent compiler rules.
+Raw geometry fixtures используют private RuntimeDev helper для native алгоритма;
+они не выдаются за end-to-end authority checks. BlueprintCompileReload подтверждает
+сохранённые старые K2/typed bindings и CapabilityDenied через настоящий BP VM Submit.
+
+Editor host/KDP и Game Development/Shipping с GRIP on собраны. Game link не содержит
+RuntimeDev/Uncooked/Editor; Core/Runtime DLL не импортируют GRIP/ACTS/MESS. Installed UE
+host-only DirectShow workaround сохранён только в Saved. Evidence в
+Saved/DIVE-Implementation-2026-11-20-01a1f4c8/: before-preparation-claims.zip,
+claims-source.zip, claims-verification.json, ClaimsCompleteHostReport/index.json,
+ClaimsCompleteKDPReport/index.json и claims-*.log. Архив/SHA связывают Source и проверки;
+прежние topology/typed protocol evidence остаются историческими.
+
+Этот 1Б срез исторический; последующий runtime-проход 2Б/3/4 описан ниже.
+DIVE целиком не объявлен эталонным до выпускной приёмки 5.
+
+## Runtime-проход controls, Player и GRIP — 22.11.2026
+
+Выполнен единый проход 2Б/3/4 поверх 1Б. Исходная рабочая копия сохранена в
+Saved/DIVE-Implementation-2026-11-20-01a1f4c8/before-controls-player-grip.zip.
+Source snapshot, native/host fixtures, commands/binaries/reports и границы связывает
+controls-player-grip-verification.json; исходники — controls-player-grip-source.zip.
+Коммитная основа остаётся 5d66460e2fae86d1fff93ccba8c1d516e24d33f0 + inherited dirty
+и этот проход; коммиты/push не выполнялись. Старые 1А/2А/1Б evidence исторические.
+
+### Controls и aggregate state
+
+Begin проверяет кинематический профиль, не меняет mobility, weld, collision/simulation
+и не трогает velocity/sleep корпуса. Polar/linear pointer mapping переводит host ray
+в актуальный parent/socket frame; baseline зарегистрированного органа не recapture-ится
+из изменённой сцены. Native unregistered geometry fixtures остаются отдельным adapter.
+
+Release отсоединяет корни агрегата, сохраняет внутренние attachments и сваривает payload
+с physical root. Kinematic offset применяется к корням один раз; Stash скрывает весь
+набор world state. Prepare добавляет текущий canonical body owner к compiled ресурсам:
+последующий runtime weld не превращает общий body в два независимых control claims.
+
+Installation baseline содержит parent/socket/local pose, collision profile/responses/
+object type/enabled, visibility, mobility, auto-weld/simulation/gravity. Install планирует
+parent-before-child порядок, применяет весь набор и проверяет проекцию перед commit.
+Rollback восстанавливает все poses/profiles, прежние runtime welds и скорости физических
+корней; failure не переводит Part в Seated. Успех сбрасывает все member controls/progress.
+FDIVEInteractionValue.bHasDomainRange различает endpoints AbsoluteMin/AbsoluteMax и
+старый legacy span; новое domain представление 230 [220…240] не использует 230/20.
+
+### LocalPlayer и presenter
+
+UDIVEMonitorSession — LocalPlayerSubsystem. Явный Controller определяет scope; старый
+WorldSubsystem — stateless adapter, а не второй state owner. RequestInspection typed
+возвращает Queued/Active/Cancelled; lifecycle Start/End обрабатываются после текущего
+callback/cleanup, проверяют generation и подавляют причинный feedback loop. Камера
+восстанавливается только если её ViewTarget всё ещё принадлежит завершаемой session.
+Unregister/EndPlay устройства закрывают его sessions всех локальных игроков.
+
+UDIVEMonitorPresenter — managed UObject DIVE Player, владелец UMG и input restoration.
+Widgets добавляются в Player screen; координаты menu/readout учитывают viewport rect.
+Хост предоставляет Acquire/ReleaseInputLease; callback фиксируется при выдаче token.
+DIVE не угадывает FInputMode. RevokeInputLease запрещает старому owner восстановление
+поверх нового UI; possession loss очищает захваченную прежнюю session/Controller.
+
+Isolate использует Controller.HiddenPrimitiveComponents; Stash не меняется cleanup-ом.
+Hover static mesh отображается отдельным owner-only компонентом без изменения global
+source overlay. Каждый pointer имеет отдельный virtual user. Перед press выполняются
+новый ray/custom hit и SimulatePointerMovement; cache не заменяет pick при движении
+геометрии под неподвижным курсором. Slate press/release dispatch входит в queued lifecycle: EndSession и смена режима из
+OnPressed применяются после обработки Slate reply, а не разрушают pointer внутри него.
+Mode/session/target loss освобождает press. Physical
+object-query fallback не проходит за блокирующую оболочку.
+
+### GRIP ownership
+
+Module startup не регистрирует глобальный backend. Instanced provider выбирается явно,
+с явным GripRigComponent и SlotId на локальном Pawn. Runtime/Core не используют GRIP
+типы. Bridge вызывает только публичные Rig/Hand API; transform fallback удалён.
+PrepareDrive/BeginDrive/UpdateDrive/EndDrive/TransferDrive используют opaque provider-
+bound receipt; новый Begin/handoff не принимает старый handle. Host передаёт свой ray.
+
+Lease приобретается до transform/grab, затем до TryGrab резервируется полный Part.
+Denied отказывает без grab. Feed result проверяется, связка Rig/Hand/target зафиксирована.
+Внешний Release, simulation/Hand loss и terminal event снимают соответствующий monitor
+slot. Lease preemption сама по себе не доказывает прекращение grab: старый driver не
+отпускает чужое тело и держит claim до подтверждённого Release. Явный handoff передаёт
+reservation без освобождения arbiter receipt; старый End не затрагивает преемника.
+
+Manual rotate не меняет FInputMode и восстанавливает точные cursor/capture значения
+своего input token. Visibility leases действуют только на выбранный Rig: старый owner
+не раскрывает proxy поверх нового. Shutdown снимает свои subscriptions/prerequisites,
+не создавая proxy заново. Cancel не телепортирует физическое тело и сохраняет velocity.
+Прямой внешней GRIP-команде в обход reservation гарантии DIVE не приписываются.
+
+### Проверки и оставшаяся приёмка
+
+Полный offscreen DIVE набор с настоящим viewport, новые native cases и real Rig/Hand
+host проверены на одном source snapshot; окончательные counts — в verification.json.
+Покрыты два цикла Release/Kinematic/Stash, два болта одного binding с fractional turns
+и ненулевым pitch, точные lifecycle/value/commit counts, moving parent, mid-apply Install
+failure, два local users на разных/одном устройстве, per-view isolation, input broker/
+revocation/possession и queued reopen. Реальные UMG кнопки различаются после движения
+панели в том же кадре; mode switch доставляет release, catalog primary не исполняется.
+
+Отдельный Saved host с реальными GRIP Rig/Hand проверяет Denied, preemption/Feed,
+handoff/старый End/непрерывный Part claim, внешний Release, simulation/Hand removal,
+manual rotate и proxy owners на двух Rig. Этот host не выдаётся за пользовательский
+Pawn KDP. Game Development/Shipping без dev/editor и optional Editor absent/disabled
+повторены; точный перечень и no-GRIP stub/public consumer evidence — verification.json.
+Это compile/link и Editor-Cmd runtime, не cook/packaged или real VR.
+
+Следующий обязательный этап — 5. Помимо перечисленного плана, нужно проверить все
+пользовательские mesh/material/Blueprint варианты, перенести нужный wiring на явный
+provider/Controller и input broker и принять реальные Editor/PIE/device/VR сценарии.
+Legacy WorldSubsystem/BP adapters не считаются мигрированным Content. Статический
+hover implementation и процедурные fixtures не доказывают поддержку всех skeletal/
+material assets проекта. Эталон целиком остаётся незавершённым до этих gates.
+
+## Чистка callbacks и внутреннего состояния — 23.11.2026
+
+Проход поверх завершённого runtime-среза 2Б/3/4; обязательный выпускной этап 5
+остаётся открытым. Проверены provider lifecycle/transfer, input broker/presenter,
+Slate dispatch, claims/executor, compiled topology/registry и Install/disposition.
+В пределах этого прохода исправлено следующее:
+
+- PrepareDrive блокирует рекурсивный Begin из CanBegin callback. End backend не может
+  начать пересекающийся drive до завершения cleanup. Update/Transfer повторно сверяют
+  receipt после callbacks и не возвращают Active для уже отозванного handle.
+- Presenter после Acquire callback сверяет token/revocation; прежний callback Release
+  отсоединяется до вызова внешнего кода, поэтому повторный capture сохраняет новый callback.
+- RefreshPath защищён тем же dispatch guard, что press/release. OnHovered может закрыть
+  сессию; после возврата проверяется generation/target/mode и закрытый widget не получает press.
+- Удалены неиспользуемые hover sample cache, previous overlay state и setter прежнего
+  глобального overlay, неиспользуемый capture/lock snapshot presenter, повторный Initialize
+  provider в BeginPlay и лишние owner queries в методах скрытия managed widgets.
+
+Добавлен native gate DIVE.Session.DriveCallbackOwnership; расширены
+InputLeaseAndPossession и реальная UMG fixture WidgetPointerNoPrimary. Итог: host,
+installed-disabled и absent — по 61 tests (60 Success + 1 ожидаемое warning), KDP —
+60 (59 Success + 1 ожидаемое warning). Fail/NotRun/skip отсутствуют. Warning только
+в PawnPhysicalDrive.Resolve — ожидаемое named lookup required. Шесть повторённых
+сборок: KDP Editor, три host Editor, host Game Development/Shipping. Core/Runtime
+imports, no-GRIP generated code/public consumer и отсутствие dev/editor Game linkage
+проверяются вместе с source/report/binary hashes.
+
+Доказательства в Saved/DIVE-Implementation-2026-11-20-01a1f4c8/:
+cleanup-verification.json, cleanup-source.zip, verify_cleanup.py. Перед чисткой сохранены
+Cleanup-2026-11-23/before-cleanup.zip и prior-evidence.zip. Проход изменил 13 существующих
+Source files, не добавлял и не удалял Source files. GRIP source hashes совпадают с
+предыдущим подтверждённым срезом; пользовательские binary Content assets не менялись.
+Результаты compile/link и Editor-Cmd не закрывают packaged/PIE/VR и остальную приёмку 5.

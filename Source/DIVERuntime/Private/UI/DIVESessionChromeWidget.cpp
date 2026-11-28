@@ -39,6 +39,8 @@ void UDIVESessionChromeWidget::SetInteractionMode(EDIVESessionInteractionMode In
 		ModeLabel->SetText(ResolveModeLabel(InMode));
 		ModeLabel->SetColorAndOpacity(ResolveModeTextColor(InMode));
 	}
+
+	RefreshVerb();
 }
 
 FText UDIVESessionChromeWidget::ResolveModeLabel(EDIVESessionInteractionMode InMode) const
@@ -46,16 +48,37 @@ FText UDIVESessionChromeWidget::ResolveModeLabel(EDIVESessionInteractionMode InM
 	switch (InMode)
 	{
 	case EDIVESessionInteractionMode::Physical:
-		return NSLOCTEXT("DIVE", "SessionModePhysical", "Physical");
+		return NSLOCTEXT("DIVE", "SessionModePhysical", "Физика");
 	case EDIVESessionInteractionMode::Interact:
 	default:
-		return NSLOCTEXT("DIVE", "SessionModeInteract", "Interact");
+		return NSLOCTEXT("DIVE", "SessionModeInteract", "Воздействие");
+	}
+}
+
+FText UDIVESessionChromeWidget::ResolveModeVerb(EDIVESessionInteractionMode InMode) const
+{
+	switch (InMode)
+	{
+	case EDIVESessionInteractionMode::Physical:
+		return NSLOCTEXT("DIVE", "SessionVerbPhysical", "взять деталь");
+	case EDIVESessionInteractionMode::Interact:
+	default:
+		return NSLOCTEXT("DIVE", "SessionVerbInteract", "действие под курсором");
 	}
 }
 
 FLinearColor UDIVESessionChromeWidget::ResolveModeTextColor(EDIVESessionInteractionMode InMode) const
 {
 	return InMode == EDIVESessionInteractionMode::Physical ? CachedStyle.ModeText : CachedStyle.InteractModeText;
+}
+
+void UDIVESessionChromeWidget::RefreshVerb()
+{
+	if (ModeVerb)
+	{
+		ModeVerb->SetText(ResolveModeVerb(CachedMode));
+		ModeVerb->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
 }
 
 void UDIVESessionChromeWidget::RebuildChrome()
@@ -92,6 +115,15 @@ void UDIVESessionChromeWidget::RebuildChrome()
 		ModeSlot->SetPadding(FMargin(0.f));
 	}
 
+	ModeVerb = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ModeVerb"));
+	ModeVerb->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), CachedStyle.HintFontSize));
+	ModeVerb->SetText(ResolveModeVerb(CachedMode));
+	ModeVerb->SetColorAndOpacity(CachedStyle.HintText);
+	if (UVerticalBoxSlot* VerbSlot = ContentBox->AddChildToVerticalBox(ModeVerb))
+	{
+		VerbSlot->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
+	}
+
 	ModeHint = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ModeHint"));
 	ModeHint->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), CachedStyle.HintFontSize));
 	const bool bHasHint = !CachedStyle.ModeSwitchHint.IsEmpty();
@@ -103,6 +135,8 @@ void UDIVESessionChromeWidget::RebuildChrome()
 	{
 		HintSlot->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
 	}
+
+	RefreshVerb();
 
 	if (UCanvasPanelSlot* PanelSlot = RootCanvas->AddChildToCanvas(PanelOutline))
 	{

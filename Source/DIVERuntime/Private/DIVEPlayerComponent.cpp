@@ -1,12 +1,15 @@
 // Copyright (c) 2026. All Rights Reserved.
 
 #include "DIVEPlayerComponent.h"
+#include "DIVEMonitorPresenter.h"
 
 #include "DIVEInspectableComponent.h"
+#include "DIVEWorldRegistrySubsystem.h"
+#include "Components/PrimitiveComponent.h"
 #include "DIVEPawnPhysicalDrive.h"
 #include "DIVECameraRig.h"
 #include "DIVEDeviceAction.h"
-#include "DIVESessionSubsystem.h"
+#include "DIVEMonitorSession.h"
 #include "Blueprint/UserWidget.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -14,6 +17,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Widgets/Layout/Anchors.h"
 #include "UI/DIVEContextMenuWidget.h"
+#include "UI/DIVEOutlinerWidget.h"
 #include "UI/DIVESessionChromeWidget.h"
 #include "UI/DIVEValueReadoutWidget.h"
 
@@ -25,14 +29,15 @@ namespace
 {
 constexpr float IdleLocalControlTickInterval = 0.15f;
 
-UObject* PhysicalDriveInterfaceObject(UDIVEPawnPhysicalDriveProvider* Provider)
+UObject *PhysicalDriveInterfaceObject(UDIVEPawnPhysicalDriveProvider *Provider)
 {
 	return (Provider && Provider->Implements<UDIVEPawnPhysicalDrive>()) ? Provider : nullptr;
 }
-}
+} // namespace
 
 UDIVEPlayerComponent::UDIVEPlayerComponent()
 {
+	Presenter = CreateDefaultSubobject<UDIVEMonitorPresenter>(TEXT("MonitorPresenter"));
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.TickGroup = TG_PrePhysics;
 	PrimaryComponentTick.bStartWithTickEnabled = true;
@@ -44,28 +49,12 @@ void UDIVEPlayerComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (!PhysicalDriveProvider && bAutoCreatePhysicalDriveProvider)
-	{
-		if (UClass* ProviderClass = DIVEPhysicalDriveExtension::GetRegisteredProviderClass())
-		{
-			PhysicalDriveProvider = NewObject<UDIVEPawnPhysicalDriveProvider>(
-				this,
-				ProviderClass,
-				TEXT("PhysicalDriveProvider"));
-		}
-	}
-
-	if (PhysicalDriveProvider)
-	{
-		PhysicalDriveProvider->InitializeOnPawn(GetOwner());
-	}
-
 	SetComponentTickEnabled(true);
 	bHasLocalControlSample = false;
 	BindSessionDelegates();
 	RefreshLocalControlState();
 
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		if (Subsystem->IsSessionActive() && IsLocallyControlledOwner() && !bSessionPresentationActive)
 		{
@@ -76,11 +65,14 @@ void UDIVEPlayerComponent::BeginPlay()
 
 void UDIVEPlayerComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (auto *Session = BoundSession.Get())
+		Session->EndSession(EDIVESessionEndReason::Forced);
+	ClearSessionPresentation(Presenter->SessionPresentationController.Get());
 	UnbindSessionDelegates();
 
 	if (IsLocallyControlledOwner())
 	{
-		if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+		if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 		{
 			if (Subsystem->IsSessionActive())
 			{
@@ -88,14 +80,14 @@ void UDIVEPlayerComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 			}
 		}
 
-		if (APlayerController* PlayerController = GetLocalPlayerController())
+		if (APlayerController *PlayerController = GetLocalPlayerController())
 		{
 			ClearSessionPresentation(PlayerController);
 		}
 	}
 
-	HideContextMenu();
-	HideValueReadout();
+	Presenter->HideContextMenu();
+	Presenter->HideValueReadout();
 	if (PhysicalDriveProvider)
 	{
 		PhysicalDriveProvider->ShutdownOnPawn();
@@ -108,7 +100,8 @@ void UDIVEPlayerComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-void UDIVEPlayerComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+void UDIVEPlayerComponent::TickComponent(float DeltaTime, ELevelTick TickType,
+                                         FActorComponentTickFunction *ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
@@ -119,7 +112,7 @@ void UDIVEPlayerComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 		return;
 	}
 
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
 
 	if (bOrbitKeyHeld)
 	{
@@ -134,29 +127,23 @@ void UDIVEPlayerComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 		}
 	}
 
-	if (Subsystem && Subsystem->IsSessionGestureActive() && !Subsystem->IsPawnPhysicalDriveActive() && !ShouldSuppressSessionInput())
+	if (Subsystem && Subsystem->IsSessionGestureActive() && !Subsystem->IsPawnPhysicalDriveActive())
 	{
 		ApplyPrimaryActionDragFromMouse();
 	}
 
-	if (Subsystem
-		&& Subsystem->IsSessionActive()
-		&& Subsystem->GetInteractionMode() == EDIVESessionInteractionMode::Interact
-		&& !ShouldSuppressSessionInput()
-		&& !Subsystem->IsSessionGestureActive())
+	if (Subsystem && Subsystem->IsSessionActive() &&
+	    Subsystem->GetInteractionMode() == EDIVESessionInteractionMode::Interact && !ShouldSuppressSessionInput() &&
+	    !Subsystem->IsSessionGestureActive())
 	{
-		UDIVEInspectableComponent* Inspectable = Subsystem->GetActiveInspectable();
-		if (!Inspectable || !Inspectable->HasPickHoverOverlay())
+		FVector2D ScreenPosition;
+		if (TryGetCursorScreenPosition(ScreenPosition))
 		{
-			Subsystem->ClearPickHover();
+			Subsystem->UpdatePickHover(ScreenPosition, GetLocalPlayerController());
 		}
 		else
 		{
-			FVector2D ScreenPosition;
-			if (TryGetCursorScreenPosition(ScreenPosition))
-			{
-				Subsystem->UpdatePickHover(ScreenPosition, GetLocalPlayerController());
-			}
+			Subsystem->ClearPickHover();
 		}
 	}
 	else if (Subsystem)
@@ -166,24 +153,47 @@ void UDIVEPlayerComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 
 	if (PhysicalDriveProvider)
 	{
+		if (PhysicalDriveHandle.IsSet())
+		{
+			FDIVEInteractionUpdate Frame;
+			Frame.DeltaTime = DeltaTime;
+			if (auto *PC = GetLocalPlayerController())
+			{
+				PC->GetPlayerViewPoint(Frame.ViewLocation, Frame.ViewRotation);
+				if (TryGetCursorScreenPosition(Frame.ScreenPosition))
+					PC->DeprojectScreenPositionToWorld(Frame.ScreenPosition.X, Frame.ScreenPosition.Y,
+					                                   Frame.ViewLocation, Frame.PickRayDir);
+				PhysicalDriveProvider->UpdateDrive(PhysicalDriveHandle, Frame);
+			}
+		}
 		PhysicalDriveProvider->TickDrive(DeltaTime);
 	}
 
-	if (ValueReadoutWidget)
+	if (Presenter->ValueReadoutWidget)
 	{
-		ValueReadoutWidget->TickAnchor();
+		Presenter->ValueReadoutWidget->TickAnchor();
+	}
+
+	if (Presenter->OutlinerWidget && Subsystem && Subsystem->IsSessionActive())
+	{
+		Presenter->OutlinerWidget->RefreshRows();
 	}
 }
 
 void UDIVEPlayerComponent::BindSessionDelegates()
 {
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (BoundSession.Get() != GetSessionSubsystem())
+		UnbindSessionDelegates();
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
+		BoundSession = Subsystem;
 		Subsystem->OnSessionStarted.AddUniqueDynamic(this, &UDIVEPlayerComponent::HandleSessionStarted);
 		Subsystem->OnSessionEnded.AddUniqueDynamic(this, &UDIVEPlayerComponent::HandleSessionEnded);
 		Subsystem->OnInteractionModeChanged.AddUniqueDynamic(this, &UDIVEPlayerComponent::HandleInteractionModeChanged);
-		Subsystem->OnContextMenuVisibilityChanged.AddUniqueDynamic(this, &UDIVEPlayerComponent::HandleContextMenuVisibilityChanged);
-		Subsystem->OnInteractionValueChanged.AddUniqueDynamic(this, &UDIVEPlayerComponent::HandleInteractionValueChanged);
+		Subsystem->OnContextMenuVisibilityChanged.AddUniqueDynamic(
+		    this, &UDIVEPlayerComponent::HandleContextMenuVisibilityChanged);
+		Subsystem->OnInteractionValueChanged.AddUniqueDynamic(this,
+		                                                      &UDIVEPlayerComponent::HandleInteractionValueChanged);
 
 		if (Subsystem->IsContextMenuOpen())
 		{
@@ -194,17 +204,19 @@ void UDIVEPlayerComponent::BindSessionDelegates()
 
 void UDIVEPlayerComponent::UnbindSessionDelegates()
 {
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = BoundSession.Get())
 	{
 		Subsystem->OnSessionStarted.RemoveDynamic(this, &UDIVEPlayerComponent::HandleSessionStarted);
 		Subsystem->OnSessionEnded.RemoveDynamic(this, &UDIVEPlayerComponent::HandleSessionEnded);
 		Subsystem->OnInteractionModeChanged.RemoveDynamic(this, &UDIVEPlayerComponent::HandleInteractionModeChanged);
-		Subsystem->OnContextMenuVisibilityChanged.RemoveDynamic(this, &UDIVEPlayerComponent::HandleContextMenuVisibilityChanged);
+		Subsystem->OnContextMenuVisibilityChanged.RemoveDynamic(
+		    this, &UDIVEPlayerComponent::HandleContextMenuVisibilityChanged);
 		Subsystem->OnInteractionValueChanged.RemoveDynamic(this, &UDIVEPlayerComponent::HandleInteractionValueChanged);
 	}
+	BoundSession.Reset();
 }
 
-void UDIVEPlayerComponent::HandleSessionStarted(AActor* /*DeviceHost*/, UDIVEInspectableComponent* /*Inspectable*/)
+void UDIVEPlayerComponent::HandleSessionStarted(AActor * /*DeviceHost*/, UDIVEInspectableComponent * /*Inspectable*/)
 {
 	if (!IsLocallyControlledOwner())
 	{
@@ -214,9 +226,9 @@ void UDIVEPlayerComponent::HandleSessionStarted(AActor* /*DeviceHost*/, UDIVEIns
 	BeginSessionPresentation();
 }
 
-void UDIVEPlayerComponent::HandleSessionEnded(EDIVESessionEndReason /*Reason*/, AActor* /*DeviceHost*/)
+void UDIVEPlayerComponent::HandleSessionEnded(EDIVESessionEndReason /*Reason*/, AActor * /*DeviceHost*/)
 {
-	APlayerController* PlayerController = SessionPresentationController.Get();
+	APlayerController *PlayerController = Presenter->SessionPresentationController.Get();
 	if (!PlayerController)
 	{
 		PlayerController = GetLocalPlayerController();
@@ -225,13 +237,21 @@ void UDIVEPlayerComponent::HandleSessionEnded(EDIVESessionEndReason /*Reason*/, 
 	ClearSessionPresentation(PlayerController);
 	bOrbitKeyHeld = false;
 	bHasLastOrbitMousePosition = false;
-	HideContextMenu();
-	HideValueReadout();
+	Presenter->HideContextMenu();
+	Presenter->HideValueReadout();
 }
 
 void UDIVEPlayerComponent::RefreshLocalControlState()
 {
 	const bool bNowLocal = IsLocallyControlledOwner();
+	if (bSessionPresentationActive && Presenter->SessionPresentationController.Get() != GetLocalPlayerController())
+	{
+		if (auto *Previous = UDIVEMonitorSession::ForController(Presenter->SessionPresentationController.Get()))
+			Previous->EndSession(EDIVESessionEndReason::Forced);
+		ClearSessionPresentation(Presenter->SessionPresentationController.Get());
+		UnbindSessionDelegates();
+		BindSessionDelegates();
+	}
 	if (!bHasLocalControlSample)
 	{
 		bHasLocalControlSample = true;
@@ -261,7 +281,13 @@ void UDIVEPlayerComponent::RefreshLocalControlState()
 
 void UDIVEPlayerComponent::HandleGainedLocalControl()
 {
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
+	BindSessionDelegates();
+	if (PhysicalDriveProvider)
+	{
+		PhysicalDriveProvider->OnDriveEnded.AddUniqueDynamic(this, &UDIVEPlayerComponent::HandlePhysicalDriveEnded);
+		PhysicalDriveProvider->InitializeOnPawn(GetOwner());
+	}
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
 	if (Subsystem && Subsystem->IsSessionActive() && !bSessionPresentationActive)
 	{
 		BeginSessionPresentation();
@@ -270,7 +296,7 @@ void UDIVEPlayerComponent::HandleGainedLocalControl()
 
 void UDIVEPlayerComponent::HandleLostLocalControl()
 {
-	APlayerController* PlayerController = SessionPresentationController.Get();
+	APlayerController *PlayerController = Presenter->SessionPresentationController.Get();
 	if (!PlayerController)
 	{
 		PlayerController = GetLocalPlayerController();
@@ -278,13 +304,16 @@ void UDIVEPlayerComponent::HandleLostLocalControl()
 
 	ClearSessionPresentation(PlayerController);
 
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = BoundSession.Get())
 	{
 		if (Subsystem->IsSessionActive())
 		{
 			Subsystem->EndSession(EDIVESessionEndReason::Forced);
 		}
 	}
+	if (PhysicalDriveProvider)
+		PhysicalDriveProvider->ShutdownOnPawn();
+	UnbindSessionDelegates();
 }
 
 void UDIVEPlayerComponent::BeginSessionPresentation()
@@ -294,15 +323,21 @@ void UDIVEPlayerComponent::BeginSessionPresentation()
 		return;
 	}
 
-	APlayerController* PlayerController = GetLocalPlayerController();
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
+	APlayerController *PlayerController = GetLocalPlayerController();
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
 	if (!PlayerController || !Subsystem || !Subsystem->IsSessionActive())
 	{
 		return;
 	}
 
-	CapturePreSessionInputState(PlayerController);
-	ApplySessionInputMode(PlayerController);
+	Presenter->CapturePreSessionInputState(PlayerController);
+	Presenter->ApplySessionInputMode(PlayerController);
+	if (Presenter->bInputLeaseRevoked || !Subsystem->IsSessionActive())
+	{
+		Presenter->RestorePreSessionInputState(PlayerController);
+		Subsystem->EndSession(EDIVESessionEndReason::Forced);
+		return;
+	}
 
 	Subsystem->ApplyCameraInputFromInspectable();
 	if (bOverrideCameraSensitivity)
@@ -311,42 +346,39 @@ void UDIVEPlayerComponent::BeginSessionPresentation()
 	}
 
 	bSessionPresentationActive = true;
-	SessionPresentationController = PlayerController;
+	Presenter->SessionPresentationController = PlayerController;
 	PrimaryComponentTick.TickInterval = 0.f;
-	ShowSessionChrome();
+	Presenter->ShowSessionChrome();
+	Presenter->ShowOutliner();
 }
 
-UDIVESessionSubsystem* UDIVEPlayerComponent::GetSessionSubsystem() const
+UDIVEMonitorSession *UDIVEPlayerComponent::GetSessionSubsystem() const
 {
-	if (UWorld* World = GetWorld())
-	{
-		return World->GetSubsystem<UDIVESessionSubsystem>();
-	}
-
-	return nullptr;
+	return UDIVEMonitorSession::ForController(GetLocalPlayerController());
 }
 
-APlayerController* UDIVEPlayerComponent::GetLocalPlayerController() const
+APlayerController *UDIVEPlayerComponent::GetLocalPlayerController() const
 {
-	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
-	return OwnerPawn ? Cast<APlayerController>(OwnerPawn->GetController()) : nullptr;
+	const APawn *OwnerPawn = Cast<APawn>(GetOwner());
+	APlayerController *Controller = OwnerPawn ? Cast<APlayerController>(OwnerPawn->GetController()) : nullptr;
+	return Controller && Controller->IsLocalController() ? Controller : nullptr;
 }
 
 bool UDIVEPlayerComponent::IsLocallyControlledOwner() const
 {
-	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
+	const APawn *OwnerPawn = Cast<APawn>(GetOwner());
 	return OwnerPawn && OwnerPawn->IsLocallyControlled();
 }
 
 void UDIVEPlayerComponent::ApplyPrimaryActionDragFromMouse()
 {
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
 	if (!Subsystem || !Subsystem->IsSessionGestureActive())
 	{
 		return;
 	}
 
-	APlayerController* PlayerController = GetLocalPlayerController();
+	APlayerController *PlayerController = GetLocalPlayerController();
 	if (!PlayerController)
 	{
 		return;
@@ -367,7 +399,7 @@ void UDIVEPlayerComponent::ApplyPrimaryActionDragFromMouse()
 	Update.ScreenDelta = Delta;
 	Update.DeltaTime = GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f;
 
-	if (const ADIVECameraRig* CameraRig = Subsystem->GetActiveCameraRig())
+	if (const ADIVECameraRig *CameraRig = Subsystem->GetActiveCameraRig())
 	{
 		Update.ViewLocation = CameraRig->GetActorLocation();
 		Update.ViewRotation = CameraRig->GetActorRotation();
@@ -375,11 +407,7 @@ void UDIVEPlayerComponent::ApplyPrimaryActionDragFromMouse()
 
 	FVector RayOrigin = FVector::ZeroVector;
 	FVector RayDir = FVector::ZeroVector;
-	if (PlayerController->DeprojectScreenPositionToWorld(
-		CurrentPosition.X,
-		CurrentPosition.Y,
-		RayOrigin,
-		RayDir))
+	if (PlayerController->DeprojectScreenPositionToWorld(CurrentPosition.X, CurrentPosition.Y, RayOrigin, RayDir))
 	{
 		Update.ViewLocation = RayOrigin;
 		Update.PickRayDir = RayDir.GetSafeNormal();
@@ -392,9 +420,9 @@ void UDIVEPlayerComponent::ApplyPrimaryActionDragFromMouse()
 	Subsystem->UpdateActiveInteraction(Update);
 }
 
-bool UDIVEPlayerComponent::TryGetCursorScreenPosition(FVector2D& OutScreenPosition) const
+bool UDIVEPlayerComponent::TryGetCursorScreenPosition(FVector2D &OutScreenPosition) const
 {
-	if (const APlayerController* PlayerController = GetLocalPlayerController())
+	if (const APlayerController *PlayerController = GetLocalPlayerController())
 	{
 		float MouseX = 0.f;
 		float MouseY = 0.f;
@@ -405,9 +433,9 @@ bool UDIVEPlayerComponent::TryGetCursorScreenPosition(FVector2D& OutScreenPositi
 		}
 	}
 
-	if (const UWorld* World = GetWorld())
+	if (const UWorld *World = GetWorld())
 	{
-		if (const UGameViewportClient* ViewportClient = World->GetGameViewport())
+		if (const UGameViewportClient *ViewportClient = World->GetGameViewport())
 		{
 			FVector2D ViewportPosition;
 			if (ViewportClient->GetMousePosition(ViewportPosition))
@@ -421,15 +449,15 @@ bool UDIVEPlayerComponent::TryGetCursorScreenPosition(FVector2D& OutScreenPositi
 	return false;
 }
 
-void UDIVEPlayerComponent::RoutePrimaryActionPressed(const FVector2D& ScreenPosition)
+void UDIVEPlayerComponent::RoutePrimaryActionPressed(const FVector2D &ScreenPosition)
 {
 	if (ShouldSuppressSessionInput())
 	{
 		return;
 	}
 
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
-	APlayerController* PlayerController = GetLocalPlayerController();
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
+	APlayerController *PlayerController = GetLocalPlayerController();
 	if (!Subsystem || !PlayerController)
 	{
 		return;
@@ -444,7 +472,7 @@ void UDIVEPlayerComponent::RoutePrimaryActionPressed(const FVector2D& ScreenPosi
 		Subsystem->EndSessionGesture(true);
 		if (bSessionPresentationActive)
 		{
-			ApplySessionInputMode(PlayerController);
+			Presenter->ApplySessionInputMode(PlayerController);
 		}
 		return;
 	}
@@ -453,14 +481,12 @@ void UDIVEPlayerComponent::RoutePrimaryActionPressed(const FVector2D& ScreenPosi
 	{
 		if (Subsystem->TryBeginPawnGrabAtScreenPosition(ScreenPosition, PlayerController))
 		{
-			if (UGameViewportClient* ViewportClient = GetWorld() ? GetWorld()->GetGameViewport() : nullptr)
+			if (UGameViewportClient *ViewportClient = GetWorld() ? GetWorld()->GetGameViewport() : nullptr)
 			{
 				ViewportClient->SetMouseCaptureMode(EMouseCaptureMode::CaptureDuringMouseDown);
 			}
 			TryGetCursorScreenPosition(PrimaryActionLastPosition);
-			return;
 		}
-
 		return;
 	}
 
@@ -474,8 +500,10 @@ void UDIVEPlayerComponent::RoutePrimaryActionPressed(const FVector2D& ScreenPosi
 
 void UDIVEPlayerComponent::RoutePrimaryActionReleased()
 {
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
+		Subsystem->ReleaseWidgetPointer();
+
 		if (Subsystem->ConsumeIgnoreNextPrimaryActionRelease())
 		{
 			TryGetCursorScreenPosition(PrimaryActionLastPosition);
@@ -491,121 +519,24 @@ void UDIVEPlayerComponent::RoutePrimaryActionReleased()
 
 		if (bWasSessionGesture && bSessionPresentationActive)
 		{
-			if (APlayerController* PlayerController = GetLocalPlayerController())
+			if (APlayerController *PlayerController = GetLocalPlayerController())
 			{
-				ApplySessionInputMode(PlayerController);
+				Presenter->ApplySessionInputMode(PlayerController);
 			}
 		}
 	}
-
 }
 
-void UDIVEPlayerComponent::CapturePreSessionInputState(APlayerController* PlayerController)
+void UDIVEPlayerComponent::RevokeInputLease(FGuid Token)
 {
-	if (!PlayerController || bHasPreservedInputState)
-	{
+	if (!Token.IsValid() || Token != Presenter->InputLeaseToken)
 		return;
-	}
-
-	bPreservedShowMouseCursor = PlayerController->bShowMouseCursor;
-	bPreservedEnableClickEvents = PlayerController->bEnableClickEvents;
-	bPreservedEnableMouseOverEvents = PlayerController->bEnableMouseOverEvents;
-	// GameAndUI only when both cursor and click events were already on (avoids false restore after debug cursor).
-	PreservedInputMode = (PlayerController->bShowMouseCursor && PlayerController->bEnableClickEvents)
-		? EDIVEPreservedInputMode::GameAndUI
-		: EDIVEPreservedInputMode::GameOnly;
-
-	if (const UWorld* World = PlayerController->GetWorld())
-	{
-		if (const UGameViewportClient* ViewportClient = World->GetGameViewport())
-		{
-			PreservedMouseCaptureMode = ViewportClient->GetMouseCaptureMode();
-			PreservedMouseLockMode = ViewportClient->GetMouseLockMode();
-		}
-	}
-
-	bHasPreservedInputState = true;
+	Presenter->bInputLeaseRevoked = true;
+	if (auto *Session = GetSessionSubsystem())
+		Session->EndSession(EDIVESessionEndReason::Forced);
 }
 
-void UDIVEPlayerComponent::RestorePreSessionInputState(APlayerController* PlayerController)
-{
-	if (!PlayerController || !bHasPreservedInputState)
-	{
-		return;
-	}
-
-	if (bSessionAppliedInputFlags)
-	{
-		PlayerController->SetIgnoreLookInput(false);
-		if (bIgnoreMoveInputInSession)
-		{
-			PlayerController->SetIgnoreMoveInput(false);
-		}
-
-		bSessionAppliedInputFlags = false;
-	}
-
-	if (PreservedInputMode == EDIVEPreservedInputMode::GameAndUI)
-	{
-		FInputModeGameAndUI InputMode;
-		InputMode.SetLockMouseToViewportBehavior(PreservedMouseLockMode);
-		InputMode.SetHideCursorDuringCapture(false);
-		PlayerController->SetInputMode(InputMode);
-	}
-	else
-	{
-		PlayerController->SetInputMode(FInputModeGameOnly());
-	}
-
-	if (UGameViewportClient* ViewportClient = PlayerController->GetWorld() ? PlayerController->GetWorld()->GetGameViewport() : nullptr)
-	{
-		ViewportClient->SetMouseCaptureMode(PreservedMouseCaptureMode);
-		ViewportClient->SetMouseLockMode(PreservedMouseLockMode);
-	}
-
-	PlayerController->bEnableClickEvents = bPreservedEnableClickEvents;
-	PlayerController->bEnableMouseOverEvents = bPreservedEnableMouseOverEvents;
-	PlayerController->bShowMouseCursor = bPreservedShowMouseCursor;
-	bHasPreservedInputState = false;
-}
-
-void UDIVEPlayerComponent::ApplySessionInputMode(APlayerController* PlayerController)
-{
-	if (!PlayerController)
-	{
-		return;
-	}
-
-	FInputModeGameAndUI InputMode;
-	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-	InputMode.SetHideCursorDuringCapture(false);
-	PlayerController->SetInputMode(InputMode);
-
-	if (!bSessionAppliedInputFlags)
-	{
-		PlayerController->SetIgnoreLookInput(true);
-		if (bIgnoreMoveInputInSession)
-		{
-			PlayerController->SetIgnoreMoveInput(true);
-		}
-
-		bSessionAppliedInputFlags = true;
-	}
-
-	MaintainSessionInputFlags(PlayerController);
-}
-
-void UDIVEPlayerComponent::MaintainSessionInputFlags(APlayerController* PlayerController)
-{
-	if (!PlayerController)
-	{
-		return;
-	}
-
-	PlayerController->bShowMouseCursor = bShowMouseCursorInSession;
-}
-
-void UDIVEPlayerComponent::ClearSessionPresentation(APlayerController* PlayerController)
+void UDIVEPlayerComponent::ClearSessionPresentation(APlayerController *PlayerController)
 {
 	if (!bSessionPresentationActive)
 	{
@@ -614,13 +545,13 @@ void UDIVEPlayerComponent::ClearSessionPresentation(APlayerController* PlayerCon
 
 	if (PlayerController)
 	{
-		if (bHasPreservedInputState)
+		if (Presenter->bHasPreservedInputState)
 		{
-			RestorePreSessionInputState(PlayerController);
+			Presenter->RestorePreSessionInputState(PlayerController);
 		}
 		else
 		{
-			if (bSessionAppliedInputFlags)
+			if (Presenter->bSessionAppliedInputFlags)
 			{
 				PlayerController->SetIgnoreLookInput(false);
 				if (bIgnoreMoveInputInSession)
@@ -628,20 +559,18 @@ void UDIVEPlayerComponent::ClearSessionPresentation(APlayerController* PlayerCon
 					PlayerController->SetIgnoreMoveInput(false);
 				}
 
-				bSessionAppliedInputFlags = false;
+				Presenter->bSessionAppliedInputFlags = false;
 			}
-
-			PlayerController->SetInputMode(FInputModeGameOnly());
-			PlayerController->bShowMouseCursor = false;
 		}
 	}
 
 	bOrbitKeyHeld = false;
 	bHasLastOrbitMousePosition = false;
-	HideSessionChrome();
+	Presenter->HideSessionChrome();
+	Presenter->HideOutliner();
 	bSessionPresentationActive = false;
-	bSessionAppliedInputFlags = false;
-	SessionPresentationController.Reset();
+	Presenter->bSessionAppliedInputFlags = false;
+	Presenter->SessionPresentationController.Reset();
 	PrimaryComponentTick.TickInterval = IdleLocalControlTickInterval;
 }
 
@@ -652,13 +581,13 @@ void UDIVEPlayerComponent::ApplyOrbitFromMouseDelta()
 		return;
 	}
 
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
 	if (!Subsystem || !Subsystem->IsSessionActive())
 	{
 		return;
 	}
 
-	APlayerController* PlayerController = GetLocalPlayerController();
+	APlayerController *PlayerController = GetLocalPlayerController();
 	if (!PlayerController)
 	{
 		return;
@@ -704,7 +633,7 @@ void UDIVEPlayerComponent::HandleOrbitPressed()
 		return;
 	}
 
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
 	if (!Subsystem || !Subsystem->IsSessionActive())
 	{
 		return;
@@ -724,11 +653,11 @@ void UDIVEPlayerComponent::HandleOrbitReleased()
 	bOrbitKeyHeld = false;
 	bHasLastOrbitMousePosition = false;
 
-	APlayerController* PlayerController = GetLocalPlayerController();
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
+	APlayerController *PlayerController = GetLocalPlayerController();
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
 	if (PlayerController && Subsystem && Subsystem->IsSessionActive())
 	{
-		ApplySessionInputMode(PlayerController);
+		Presenter->ApplySessionInputMode(PlayerController);
 	}
 }
 
@@ -739,7 +668,7 @@ void UDIVEPlayerComponent::HandleOrbitDelta(FVector2D Delta)
 		return;
 	}
 
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		if (Subsystem->IsSessionGestureActive() && !Subsystem->IsPawnPhysicalDriveActive())
 		{
@@ -760,7 +689,7 @@ void UDIVEPlayerComponent::HandleZoomIn()
 		return;
 	}
 
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		if (Subsystem->IsPawnPhysicalDriveActive())
 		{
@@ -782,7 +711,7 @@ void UDIVEPlayerComponent::HandleZoomOut()
 		return;
 	}
 
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		if (Subsystem->IsPawnPhysicalDriveActive())
 		{
@@ -809,7 +738,7 @@ void UDIVEPlayerComponent::HandlePrimaryActionPressed()
 		return;
 	}
 
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
 	if (!Subsystem || !Subsystem->IsSessionActive())
 	{
 		return;
@@ -831,16 +760,15 @@ void UDIVEPlayerComponent::HandlePrimaryActionReleased()
 		return;
 	}
 
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
+	if (Subsystem && Subsystem->IsContextMenuOpen())
 	{
-		if (Subsystem->IsContextMenuOpen())
-		{
-			Subsystem->ConsumeIgnoreNextPrimaryActionRelease();
-			return;
-		}
+		Subsystem->ConsumeIgnoreNextPrimaryActionRelease();
+		return;
 	}
 
-	if (ShouldSuppressSessionInput())
+	const bool bGestureActive = Subsystem && Subsystem->IsSessionGestureActive();
+	if (!bGestureActive && ShouldSuppressSessionInput())
 	{
 		return;
 	}
@@ -855,7 +783,7 @@ void UDIVEPlayerComponent::HandleManualRotatePressed()
 		return;
 	}
 
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
 	if (!Subsystem || !Subsystem->IsPawnPhysicalDriveActive())
 	{
 		return;
@@ -871,7 +799,7 @@ void UDIVEPlayerComponent::HandleManualRotateReleased()
 		return;
 	}
 
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
 	if (!Subsystem)
 	{
 		return;
@@ -885,13 +813,13 @@ void UDIVEPlayerComponent::HandleManualRotateReleased()
 
 void UDIVEPlayerComponent::HandleFocusUnderCursor()
 {
-	if (!IsLocallyControlledOwner())
+	if (!IsLocallyControlledOwner() || ShouldSuppressSessionInput())
 	{
 		return;
 	}
 
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
-	APlayerController* PlayerController = GetLocalPlayerController();
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
+	APlayerController *PlayerController = GetLocalPlayerController();
 	if (!Subsystem || !Subsystem->IsSessionActive() || !PlayerController)
 	{
 		return;
@@ -905,13 +833,13 @@ void UDIVEPlayerComponent::HandleFocusUnderCursor()
 
 	if (Subsystem->FocusAtScreenPosition(ScreenPosition, PlayerController))
 	{
-		ApplySessionInputMode(PlayerController);
+		Presenter->ApplySessionInputMode(PlayerController);
 	}
 }
 
 EDIVESessionInteractionMode UDIVEPlayerComponent::GetInteractionMode() const
 {
-	if (const UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (const UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		return Subsystem->GetInteractionMode();
 	}
@@ -926,9 +854,9 @@ void UDIVEPlayerComponent::ReapplySessionInputMode()
 		return;
 	}
 
-	if (APlayerController* PlayerController = GetLocalPlayerController())
+	if (APlayerController *PlayerController = GetLocalPlayerController())
 	{
-		ApplySessionInputMode(PlayerController);
+		Presenter->ApplySessionInputMode(PlayerController);
 	}
 }
 
@@ -939,71 +867,12 @@ void UDIVEPlayerComponent::HandleInteractionModeChanged(EDIVESessionInteractionM
 		return;
 	}
 
-	UpdateSessionChromeMode(NewMode);
-}
-
-void UDIVEPlayerComponent::ShowSessionChrome()
-{
-	if (!bShowSessionChrome || !bSessionPresentationActive)
-	{
-		return;
-	}
-
-	APlayerController* PlayerController = GetLocalPlayerController();
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
-	if (!PlayerController || !Subsystem || !Subsystem->IsSessionActive())
-	{
-		return;
-	}
-
-	if (!SessionChromeWidget)
-	{
-		TSubclassOf<UDIVESessionChromeWidget> WidgetClass = SessionChromeWidgetClass;
-		if (!*WidgetClass)
-		{
-			WidgetClass = UDIVESessionChromeWidget::StaticClass();
-		}
-		SessionChromeWidget = CreateWidget<UDIVESessionChromeWidget>(PlayerController, WidgetClass);
-	}
-
-	if (!SessionChromeWidget)
-	{
-		return;
-	}
-
-	SessionChromeWidget->SetStyle(ChromeStyle);
-	SessionChromeWidget->SetInteractionMode(Subsystem->GetInteractionMode());
-
-	if (!SessionChromeWidget->IsInViewport())
-	{
-		SessionChromeWidget->AddToViewport(ChromeViewportZOrder);
-	}
-
-	SessionChromeWidget->SetAnchorsInViewport(FAnchors(0.f, 0.f, 1.f, 1.f));
-	SessionChromeWidget->SetAlignmentInViewport(FVector2D::ZeroVector);
-	SessionChromeWidget->SetVisibility(ESlateVisibility::HitTestInvisible);
-}
-
-void UDIVEPlayerComponent::HideSessionChrome()
-{
-	if (SessionChromeWidget)
-	{
-		SessionChromeWidget->RemoveFromParent();
-		SessionChromeWidget->SetVisibility(ESlateVisibility::Collapsed);
-	}
-}
-
-void UDIVEPlayerComponent::UpdateSessionChromeMode(EDIVESessionInteractionMode NewMode)
-{
-	if (SessionChromeWidget && SessionChromeWidget->IsInViewport())
-	{
-		SessionChromeWidget->SetInteractionMode(NewMode);
-	}
+	Presenter->UpdateSessionChromeMode(NewMode);
 }
 
 void UDIVEPlayerComponent::SetInteractionMode(EDIVESessionInteractionMode NewMode)
 {
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		Subsystem->SetInteractionMode(NewMode);
 	}
@@ -1017,10 +886,8 @@ void UDIVEPlayerComponent::HandleCycleInteractionMode()
 	}
 
 	const EDIVESessionInteractionMode CurrentMode = GetInteractionMode();
-	SetInteractionMode(
-		CurrentMode == EDIVESessionInteractionMode::Interact
-			? EDIVESessionInteractionMode::Physical
-			: EDIVESessionInteractionMode::Interact);
+	SetInteractionMode(CurrentMode == EDIVESessionInteractionMode::Interact ? EDIVESessionInteractionMode::Physical
+	                                                                        : EDIVESessionInteractionMode::Interact);
 }
 
 void UDIVEPlayerComponent::HandleNavigateBack()
@@ -1030,7 +897,7 @@ void UDIVEPlayerComponent::HandleNavigateBack()
 		return;
 	}
 
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		if (Subsystem->IsSessionActive())
 		{
@@ -1046,7 +913,7 @@ void UDIVEPlayerComponent::HandleExitSession()
 		return;
 	}
 
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		if (Subsystem->IsSessionActive())
 		{
@@ -1062,7 +929,7 @@ void UDIVEPlayerComponent::HandleToggleIsolate()
 		return;
 	}
 
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		if (Subsystem->IsSessionActive())
 		{
@@ -1073,8 +940,15 @@ void UDIVEPlayerComponent::HandleToggleIsolate()
 
 bool UDIVEPlayerComponent::ShouldSuppressSessionInput() const
 {
-	const UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
-	return Subsystem && Subsystem->IsContextMenuOpen();
+	if (Presenter->bInputLeaseRevoked)
+		return true;
+	const UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
+	if (Subsystem && Subsystem->IsContextMenuOpen())
+	{
+		return true;
+	}
+
+	return Presenter->OutlinerWidget && Presenter->OutlinerWidget->IsCursorOverPanel();
 }
 
 void UDIVEPlayerComponent::HandleContextMenuRequested()
@@ -1084,8 +958,13 @@ void UDIVEPlayerComponent::HandleContextMenuRequested()
 		return;
 	}
 
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
-	APlayerController* PlayerController = GetLocalPlayerController();
+	if (Presenter->OutlinerWidget && Presenter->OutlinerWidget->IsCursorOverPanel())
+	{
+		return;
+	}
+
+	UDIVEMonitorSession *Subsystem = GetSessionSubsystem();
+	APlayerController *PlayerController = GetLocalPlayerController();
 	if (!Subsystem || !Subsystem->IsSessionActive() || !PlayerController)
 	{
 		return;
@@ -1113,11 +992,11 @@ void UDIVEPlayerComponent::HandleContextMenuRequested()
 }
 
 #if WITH_EDITOR
-EDataValidationResult UDIVEPlayerComponent::IsDataValid(FDataValidationContext& Context) const
+EDataValidationResult UDIVEPlayerComponent::IsDataValid(FDataValidationContext &Context) const
 {
 	EDataValidationResult Result = EDataValidationResult::Valid;
 
-	AActor* Owner = GetOwner();
+	AActor *Owner = GetOwner();
 	if (!Owner)
 	{
 		return Result;
@@ -1125,18 +1004,42 @@ EDataValidationResult UDIVEPlayerComponent::IsDataValid(FDataValidationContext& 
 
 	if (!Owner->IsA<APawn>())
 	{
-		Context.AddError(FText::FromString(TEXT(
-			"DIVE Player must be owned by an APawn (locally controlled player character).")));
+		Context.AddError(
+		    FText::FromString(TEXT("DIVE Player must be owned by an APawn (locally controlled player character).")));
 		Result = EDataValidationResult::Invalid;
 	}
 
-	TArray<UDIVEPlayerComponent*> Roots;
+	TArray<UDIVEPlayerComponent *> Roots;
 	Owner->GetComponents<UDIVEPlayerComponent>(Roots);
 	if (Roots.Num() > 1)
 	{
-		Context.AddError(FText::FromString(TEXT(
-			"Multiple DIVE Player components on the same actor — keep a single DIVE Player.")));
+		Context.AddError(
+		    FText::FromString(TEXT("Multiple DIVE Player components on the same actor — keep a single DIVE Player.")));
 		Result = EDataValidationResult::Invalid;
+	}
+
+	if (AcquireInputLease.IsBound() != ReleaseInputLease.IsBound())
+	{
+		Context.AddError(
+		    FText::FromString(TEXT("DIVE InputPolicy: bind both AcquireInputLease and ReleaseInputLease")));
+		Result = EDataValidationResult::Invalid;
+	}
+	if (PhysicalDriveProvider)
+	{
+		FString Error;
+		const auto Reason = PhysicalDriveProvider->ValidateSetup(Owner, Error);
+		if (Reason != EDIVEActionReason::None)
+		{
+			const auto Message = FText::FromString(
+			    StaticEnum<EDIVEActionReason>()->GetNameStringByValue(int64(Reason)) + TEXT(": ") + Error);
+			if (Reason == EDIVEActionReason::MissingBackend)
+				Context.AddWarning(Message);
+			else
+			{
+				Context.AddError(Message);
+				Result = EDataValidationResult::Invalid;
+			}
+		}
 	}
 
 	return Result;
@@ -1152,20 +1055,17 @@ void UDIVEPlayerComponent::HandleContextMenuVisibilityChanged(const bool bIsOpen
 
 	if (bIsOpen)
 	{
-		ShowContextMenu();
+		Presenter->ShowContextMenu();
 	}
 	else
 	{
-		HideContextMenu();
+		Presenter->HideContextMenu();
 	}
 }
 
-void UDIVEPlayerComponent::HandleContextMenuEntrySelected(
-	UDIVEDeviceAction* Action,
-	FName TargetKey,
-	FName BindingId)
+void UDIVEPlayerComponent::HandleContextMenuEntrySelected(UDIVEDeviceAction *Action, FName TargetKey, FName BindingId)
 {
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		Subsystem->ExecuteContextMenuAction(Action, TargetKey, BindingId);
 	}
@@ -1173,16 +1073,14 @@ void UDIVEPlayerComponent::HandleContextMenuEntrySelected(
 
 void UDIVEPlayerComponent::HandleContextMenuDismissed()
 {
-	if (UDIVESessionSubsystem* Subsystem = GetSessionSubsystem())
+	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		Subsystem->CloseContextMenu();
 	}
 }
 
-void UDIVEPlayerComponent::HandleInteractionValueChanged(
-	UDIVEDeviceAction* Action,
-	const FDIVEActionContext& Context,
-	const FDIVEInteractionValue& Value)
+void UDIVEPlayerComponent::HandleInteractionValueChanged(UDIVEDeviceAction *Action, const FDIVEActionContext &Context,
+                                                         const FDIVEInteractionValue &Value)
 {
 	if (!IsLocallyControlledOwner())
 	{
@@ -1191,140 +1089,53 @@ void UDIVEPlayerComponent::HandleInteractionValueChanged(
 
 	if (!Action)
 	{
-		if (ValueReadoutWidget)
+		if (Presenter->ValueReadoutWidget)
 		{
-			ValueReadoutWidget->ClearReadout();
+			Presenter->ValueReadoutWidget->ClearReadout();
 		}
 		return;
 	}
 
-	EnsureValueReadoutWidget();
-	if (ValueReadoutWidget)
+	Presenter->EnsureValueReadoutWidget();
+	if (Presenter->ValueReadoutWidget)
 	{
-		ValueReadoutWidget->SetWorldAnchor(Context.Target.Get());
-		ValueReadoutWidget->SetReadout(Action->GetResolvedDisplayName(), Value);
+		Presenter->ValueReadoutWidget->SetWorldAnchor(Context.Target.Get());
+		Presenter->ValueReadoutWidget->SetReadout(Action->GetResolvedDisplayName(), Value);
 	}
 }
 
-void UDIVEPlayerComponent::EnsureValueReadoutWidget()
+bool UDIVEPlayerComponent::CanBeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext &Context) const
 {
-	if (ValueReadoutWidget)
+	if (PhysicalDriveInterfaceObject(PhysicalDriveProvider))
 	{
-		return;
-	}
-
-	APlayerController* PlayerController = GetLocalPlayerController();
-	if (!PlayerController)
-	{
-		return;
-	}
-
-	TSubclassOf<UDIVEValueReadoutWidget> WidgetClass = ValueReadoutWidgetClass;
-	if (!*WidgetClass)
-	{
-		WidgetClass = UDIVEValueReadoutWidget::StaticClass();
-	}
-
-	ValueReadoutWidget = CreateWidget<UDIVEValueReadoutWidget>(PlayerController, WidgetClass);
-	if (ValueReadoutWidget && !ValueReadoutWidget->IsInViewport())
-	{
-		ValueReadoutWidget->SetVisibility(ESlateVisibility::Collapsed);
-		ValueReadoutWidget->AddToViewport(ValueReadoutZOrder);
-	}
-}
-
-void UDIVEPlayerComponent::HideValueReadout()
-{
-	if (ValueReadoutWidget)
-	{
-		ValueReadoutWidget->ClearReadout();
-		ValueReadoutWidget->RemoveFromParent();
-		ValueReadoutWidget = nullptr;
-	}
-}
-
-void UDIVEPlayerComponent::ShowContextMenu()
-{
-	APlayerController* PlayerController = GetLocalPlayerController();
-	UDIVESessionSubsystem* Subsystem = GetSessionSubsystem();
-	if (!PlayerController || !Subsystem)
-	{
-		return;
-	}
-
-	if (!ContextMenuWidget)
-	{
-		TSubclassOf<UDIVEContextMenuWidget> WidgetClass = ContextMenuWidgetClass;
-		if (!*WidgetClass)
-		{
-			WidgetClass = UDIVEContextMenuWidget::StaticClass();
-		}
-		ContextMenuWidget = CreateWidget<UDIVEContextMenuWidget>(PlayerController, WidgetClass);
-		if (ContextMenuWidget)
-		{
-			ContextMenuWidget->OnEntrySelected.AddDynamic(this, &UDIVEPlayerComponent::HandleContextMenuEntrySelected);
-			ContextMenuWidget->OnDismissed.AddDynamic(this, &UDIVEPlayerComponent::HandleContextMenuDismissed);
-		}
-	}
-
-	if (!ContextMenuWidget)
-	{
-		return;
-	}
-
-	ContextMenuWidget->SetStyle(MenuStyle);
-	ContextMenuWidget->SetEntries(Subsystem->GetContextMenuEntries());
-	ContextMenuWidget->SetScreenPosition(Subsystem->GetContextMenuScreenPosition());
-
-	if (!ContextMenuWidget->IsInViewport())
-	{
-		ContextMenuWidget->AddToViewport(ViewportZOrder);
-	}
-
-	ContextMenuWidget->SetAnchorsInViewport(FAnchors(0.f, 0.f, 1.f, 1.f));
-	ContextMenuWidget->SetAlignmentInViewport(FVector2D::ZeroVector);
-	ContextMenuWidget->SetVisibility(ESlateVisibility::Visible);
-	ContextMenuWidget->SetKeyboardFocus();
-}
-
-void UDIVEPlayerComponent::HideContextMenu()
-{
-	if (ContextMenuWidget)
-	{
-		ContextMenuWidget->RemoveFromParent();
-		ContextMenuWidget->SetVisibility(ESlateVisibility::Collapsed);
-	}
-}
-
-bool UDIVEPlayerComponent::CanBeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext& Context) const
-{
-	if (UObject* DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
-	{
-		return IDIVEPawnPhysicalDrive::Execute_CanBeginPawnPhysicalDrive(DriveObject, Context);
+		return PhysicalDriveProvider->PrepareDrive(Context).bEnabled;
 	}
 	return false;
 }
 
-bool UDIVEPlayerComponent::BeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext& Context)
+bool UDIVEPlayerComponent::BeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext &Context)
 {
-	if (UObject* DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
+	if (PhysicalDriveInterfaceObject(PhysicalDriveProvider))
 	{
-		return IDIVEPawnPhysicalDrive::Execute_BeginPawnPhysicalDrive(DriveObject, Context);
+		const auto Result = PhysicalDriveProvider->BeginDrive(Context);
+		PhysicalDriveHandle = Result.Handle;
+		return Result.Status == EDIVEActionStatus::Active;
 	}
 	return false;
 }
 
 void UDIVEPlayerComponent::EndPawnPhysicalDrive_Implementation(const bool bCommit)
 {
-	if (UObject* DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
+	if (UObject *DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
 	{
-		IDIVEPawnPhysicalDrive::Execute_EndPawnPhysicalDrive(DriveObject, bCommit);
+		PhysicalDriveProvider->EndDrive(PhysicalDriveHandle, bCommit);
+		PhysicalDriveHandle = {};
 	}
 }
 
 void UDIVEPlayerComponent::HandlePawnPhysicalManualRotatePressed_Implementation()
 {
-	if (UObject* DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
+	if (UObject *DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
 	{
 		IDIVEPawnPhysicalDrive::Execute_HandlePawnPhysicalManualRotatePressed(DriveObject);
 	}
@@ -1332,7 +1143,7 @@ void UDIVEPlayerComponent::HandlePawnPhysicalManualRotatePressed_Implementation(
 
 void UDIVEPlayerComponent::HandlePawnPhysicalManualRotateReleased_Implementation()
 {
-	if (UObject* DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
+	if (UObject *DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
 	{
 		IDIVEPawnPhysicalDrive::Execute_HandlePawnPhysicalManualRotateReleased(DriveObject);
 	}
@@ -1340,8 +1151,58 @@ void UDIVEPlayerComponent::HandlePawnPhysicalManualRotateReleased_Implementation
 
 void UDIVEPlayerComponent::HandlePawnPhysicalGrabHoldDistanceScroll_Implementation(const float WheelDelta)
 {
-	if (UObject* DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
+	if (UObject *DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
 	{
 		IDIVEPawnPhysicalDrive::Execute_HandlePawnPhysicalGrabHoldDistanceScroll(DriveObject, WheelDelta);
 	}
+}
+
+FGuid UDIVEPlayerComponent::GetInputLeaseToken() const
+{
+	return Presenter->InputLeaseToken;
+}
+
+void UDIVEPlayerComponent::HandlePhysicalDriveEnded(const FDIVEDriveResult &Result)
+{
+	if (!PhysicalDriveHandle.Matches(Result.Handle))
+		return;
+	PhysicalDriveHandle = {};
+	if (auto *Session = BoundSession.Get())
+		if (Session->IsPawnPhysicalDriveActive())
+			Session->EndSessionGesture(false);
+}
+
+APlayerController *UDIVEPlayerComponent::GetOwningPlayerController() const
+{
+	return GetLocalPlayerController();
+}
+
+bool UDIVEPlayerComponent::HandleInspectUnderCursor()
+{
+	auto *PC = GetLocalPlayerController();
+	auto *World = GetWorld();
+	if (!PC || !World || !IsLocallyControlledOwner())
+		return false;
+	FHitResult Hit;
+	if (PC->bShowMouseCursor)
+		PC->GetHitResultUnderCursor(ECC_Visibility, true, Hit);
+	else
+	{
+		FVector Location;
+		FRotator Rotation;
+		PC->GetPlayerViewPoint(Location, Rotation);
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(DIVEInspect), true, GetOwner());
+		World->LineTraceSingleByChannel(Hit, Location, Location + Rotation.Vector() * 10000.f, ECC_Visibility, Query);
+	}
+	auto *Primitive = Hit.GetComponent();
+	if (!Primitive)
+		return false;
+	FDIVERegisteredPart Part;
+	UDIVEInspectableComponent *Device = nullptr;
+	if (auto *Registry = World->GetSubsystem<UDIVEWorldRegistrySubsystem>();
+	    Registry && Registry->Find(Primitive, Part))
+		Device = Part.Device.Get();
+	if (!Device && Hit.GetActor())
+		Device = Hit.GetActor()->FindComponentByClass<UDIVEInspectableComponent>();
+	return Device && Device->RequestInspection(PC, FDIVESessionParams());
 }

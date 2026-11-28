@@ -4,7 +4,7 @@
 
 #include "Components/InputComponent.h"
 #include "DIVELog.h"
-#include "DIVESessionSubsystem.h"
+#include "DIVEMonitorSession.h"
 #include "DIVETypes.h"
 #include "DIVEInspectableComponent.h"
 #include "DIVEPlayerComponent.h"
@@ -56,23 +56,24 @@ void UDIVELegacyKbmInputComponent::EndPlay(const EEndPlayReason::Type EndPlayRea
 
 bool UDIVELegacyKbmInputComponent::IsDiveSessionActive() const
 {
-	UWorld* World = GetWorld();
+	UWorld *World = GetWorld();
 	if (!World)
 	{
 		return false;
 	}
 
-	const UDIVESessionSubsystem* DiveSubsystem = World->GetSubsystem<UDIVESessionSubsystem>();
+	const UDIVEMonitorSession *DiveSubsystem = UDIVEMonitorSession::ForUniqueLocalPlayer(World);
 	return DiveSubsystem && DiveSubsystem->IsSessionActive();
 }
 
 void UDIVELegacyKbmInputComponent::BindSessionDelegates()
 {
-	if (UWorld* World = GetWorld())
+	if (UWorld *World = GetWorld())
 	{
-		if (UDIVESessionSubsystem* DiveSubsystem = World->GetSubsystem<UDIVESessionSubsystem>())
+		if (UDIVEMonitorSession *DiveSubsystem = UDIVEMonitorSession::ForUniqueLocalPlayer(World))
 		{
-			DiveSubsystem->OnSessionStarted.AddUniqueDynamic(this, &UDIVELegacyKbmInputComponent::HandleDiveSessionStarted);
+			DiveSubsystem->OnSessionStarted.AddUniqueDynamic(this,
+			                                                 &UDIVELegacyKbmInputComponent::HandleDiveSessionStarted);
 			DiveSubsystem->OnSessionEnded.AddUniqueDynamic(this, &UDIVELegacyKbmInputComponent::HandleDiveSessionEnded);
 		}
 	}
@@ -80,11 +81,12 @@ void UDIVELegacyKbmInputComponent::BindSessionDelegates()
 
 void UDIVELegacyKbmInputComponent::UnbindSessionDelegates()
 {
-	if (UWorld* World = GetWorld())
+	if (UWorld *World = GetWorld())
 	{
-		if (UDIVESessionSubsystem* DiveSubsystem = World->GetSubsystem<UDIVESessionSubsystem>())
+		if (UDIVEMonitorSession *DiveSubsystem = UDIVEMonitorSession::ForUniqueLocalPlayer(World))
 		{
-			DiveSubsystem->OnSessionStarted.RemoveDynamic(this, &UDIVELegacyKbmInputComponent::HandleDiveSessionStarted);
+			DiveSubsystem->OnSessionStarted.RemoveDynamic(this,
+			                                              &UDIVELegacyKbmInputComponent::HandleDiveSessionStarted);
 			DiveSubsystem->OnSessionEnded.RemoveDynamic(this, &UDIVELegacyKbmInputComponent::HandleDiveSessionEnded);
 		}
 	}
@@ -98,7 +100,7 @@ void UDIVELegacyKbmInputComponent::RefreshSessionInputBindings()
 		if (!bInputBound && GetWorld())
 		{
 			GetWorld()->GetTimerManager().SetTimerForNextTick(
-				FTimerDelegate::CreateUObject(this, &UDIVELegacyKbmInputComponent::BindInput));
+			    FTimerDelegate::CreateUObject(this, &UDIVELegacyKbmInputComponent::BindInput));
 		}
 	}
 	else
@@ -107,25 +109,21 @@ void UDIVELegacyKbmInputComponent::RefreshSessionInputBindings()
 	}
 }
 
-void UDIVELegacyKbmInputComponent::HandleDiveSessionStarted(
-	AActor* /*DeviceHost*/,
-	UDIVEInspectableComponent* /*Inspectable*/)
+void UDIVELegacyKbmInputComponent::HandleDiveSessionStarted(AActor * /*DeviceHost*/,
+                                                            UDIVEInspectableComponent * /*Inspectable*/)
 {
 	RefreshSessionInputBindings();
 }
 
-void UDIVELegacyKbmInputComponent::HandleDiveSessionEnded(
-	EDIVESessionEndReason /*Reason*/,
-	AActor* /*DeviceHost*/)
+void UDIVELegacyKbmInputComponent::HandleDiveSessionEnded(EDIVESessionEndReason /*Reason*/, AActor * /*DeviceHost*/)
 {
 	UnbindInput();
 }
 
 void UDIVELegacyKbmInputComponent::ResolveComponentReferences()
 {
-	DivePlayer = SharedComponentResolve::FindComponentByNameOrClass<UDIVEPlayerComponent>(
-		GetOwner(),
-		PlayerComponentName);
+	DivePlayer =
+	    SharedComponentResolve::FindComponentByNameOrClass<UDIVEPlayerComponent>(GetOwner(), PlayerComponentName);
 }
 
 void UDIVELegacyKbmInputComponent::WarnMissingPlayerOnce()
@@ -136,11 +134,9 @@ void UDIVELegacyKbmInputComponent::WarnMissingPlayerOnce()
 	}
 
 	bLoggedMissingPlayer = true;
-	UE_LOG(
-		LogDIVE,
-		Warning,
-		TEXT("DIVE Legacy KBM Input on '%s': no DIVE Player component found. Add UDIVEPlayerComponent to the pawn."),
-		*GetNameSafe(GetOwner()));
+	UE_LOG(LogDIVE, Warning,
+	       TEXT("DIVE Legacy KBM Input on '%s': no DIVE Player component found. Add UDIVEPlayerComponent to the pawn."),
+	       *GetNameSafe(GetOwner()));
 }
 
 void UDIVELegacyKbmInputComponent::EnsurePlayerReady()
@@ -183,13 +179,13 @@ bool UDIVELegacyKbmInputComponent::TryRouteZoomWheel(const float WheelDelta)
 		return true;
 	}
 
-	UWorld* World = GetWorld();
+	UWorld *World = GetWorld();
 	if (!World)
 	{
 		return false;
 	}
 
-	const UDIVESessionSubsystem* DiveSubsystem = World->GetSubsystem<UDIVESessionSubsystem>();
+	const UDIVEMonitorSession *DiveSubsystem = UDIVEMonitorSession::ForUniqueLocalPlayer(World);
 	// Suppress orbit zoom while any session gesture is live (Interact hold or Physical GRIP).
 	return DiveSubsystem && DiveSubsystem->IsSessionGestureActive();
 }
@@ -341,9 +337,9 @@ void UDIVELegacyKbmInputComponent::UnbindInput()
 {
 	if (LegacyInputComponent)
 	{
-		if (APawn* Pawn = Cast<APawn>(GetOwner()))
+		if (APawn *Pawn = Cast<APawn>(GetOwner()))
 		{
-			if (APlayerController* PlayerController = Pawn->GetController<APlayerController>())
+			if (APlayerController *PlayerController = Pawn->GetController<APlayerController>())
 			{
 				// Safe if not on the stack (returns false). Prefer Pop whenever we own a component.
 				PlayerController->PopInputComponent(LegacyInputComponent);
@@ -362,7 +358,7 @@ void UDIVELegacyKbmInputComponent::BindInput()
 		return;
 	}
 
-	APawn* Pawn = Cast<APawn>(GetOwner());
+	APawn *Pawn = Cast<APawn>(GetOwner());
 	if (!Pawn || !Pawn->IsLocallyControlled())
 	{
 		return;
@@ -377,7 +373,7 @@ void UDIVELegacyKbmInputComponent::BindInput()
 	// Always start from a clean KeyBindings list before re-binding.
 	ClearLegacyKeyBindings();
 
-	UInputComponent* PawnInputComponent = LegacyInputComponent;
+	UInputComponent *PawnInputComponent = LegacyInputComponent;
 	bool bBoundAny = false;
 
 	if (bBindOrbitInput && OrbitKey.IsValid())
@@ -411,20 +407,24 @@ void UDIVELegacyKbmInputComponent::BindInput()
 
 	if (bBindManualRotateInput && ManualRotateKey.IsValid())
 	{
-		PawnInputComponent->BindKey(ManualRotateKey, IE_Pressed, this, &UDIVELegacyKbmInputComponent::ManualRotatePressed);
-		PawnInputComponent->BindKey(ManualRotateKey, IE_Released, this, &UDIVELegacyKbmInputComponent::ManualRotateReleased);
+		PawnInputComponent->BindKey(ManualRotateKey, IE_Pressed, this,
+		                            &UDIVELegacyKbmInputComponent::ManualRotatePressed);
+		PawnInputComponent->BindKey(ManualRotateKey, IE_Released, this,
+		                            &UDIVELegacyKbmInputComponent::ManualRotateReleased);
 		bBoundAny = true;
 	}
 
 	if (bBindFocusUnderCursorInput && FocusUnderCursorKey.IsValid())
 	{
-		PawnInputComponent->BindKey(FocusUnderCursorKey, IE_Pressed, this, &UDIVELegacyKbmInputComponent::FocusUnderCursorPressed);
+		PawnInputComponent->BindKey(FocusUnderCursorKey, IE_Pressed, this,
+		                            &UDIVELegacyKbmInputComponent::FocusUnderCursorPressed);
 		bBoundAny = true;
 	}
 
 	if (bBindInteractionModeCycleInput && InteractionModeCycleKey.IsValid())
 	{
-		PawnInputComponent->BindKey(InteractionModeCycleKey, IE_Pressed, this, &UDIVELegacyKbmInputComponent::CycleInteractionModePressed);
+		PawnInputComponent->BindKey(InteractionModeCycleKey, IE_Pressed, this,
+		                            &UDIVELegacyKbmInputComponent::CycleInteractionModePressed);
 		bBoundAny = true;
 	}
 
@@ -449,14 +449,15 @@ void UDIVELegacyKbmInputComponent::BindInput()
 
 	if (bBindContextMenuInput && ContextMenuKey.IsValid())
 	{
-		PawnInputComponent->BindKey(ContextMenuKey, IE_Pressed, this, &UDIVELegacyKbmInputComponent::ContextMenuPressed);
+		PawnInputComponent->BindKey(ContextMenuKey, IE_Pressed, this,
+		                            &UDIVELegacyKbmInputComponent::ContextMenuPressed);
 		bBoundAny = true;
 	}
 
 	bInputBound = bBoundAny;
 	if (bInputBound)
 	{
-		if (APlayerController* PlayerController = Pawn->GetController<APlayerController>())
+		if (APlayerController *PlayerController = Pawn->GetController<APlayerController>())
 		{
 			PlayerController->PushInputComponent(LegacyInputComponent);
 		}

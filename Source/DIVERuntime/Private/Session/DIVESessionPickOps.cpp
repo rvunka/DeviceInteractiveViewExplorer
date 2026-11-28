@@ -3,45 +3,45 @@
 #include "Session/DIVESessionPickOps.h"
 
 #include "Components/MeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/WidgetComponent.h"
 #include "DIVECameraRig.h"
 #include "DIVEDeviceAction.h"
 #include "DIVEInspectableComponent.h"
-#include "DIVESessionSubsystem.h"
+#include "DIVEMonitorSession.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInterface.h"
+#include "Session/DIVESessionWidgetPointerOps.h"
 #include "Utils/DIVEPick.h"
 
-namespace
+void FDIVESessionPickOps::ClearHoverOverlay(UDIVEMonitorSession &Session)
 {
-constexpr float PickHoverScreenEpsilonSq = 4.0f;
-
-void SetMeshOverlayMaterial(UPrimitiveComponent* Primitive, UMaterialInterface* OverlayMaterial)
-{
-	if (UMeshComponent* Mesh = Cast<UMeshComponent>(Primitive))
+	if (Session.HoverPresentation)
 	{
-		Mesh->SetOverlayMaterial(OverlayMaterial);
+		Session.HoverPresentation->DestroyComponent();
+		Session.HoverPresentation = nullptr;
 	}
-}
+
+	Session.PickHoverPrimitive.Reset();
 }
 
-bool FDIVESessionPickOps::ResolvePickAtScreenPositionWithHit(
-	const UDIVESessionSubsystem& Session,
-	const FVector2D& ScreenPosition,
-	APlayerController* PlayerController,
-	FDIVEFocusTarget& OutPickTarget,
-	FHitResult& OutHit)
+bool FDIVESessionPickOps::ResolvePickAtScreenPositionWithHit(const UDIVEMonitorSession &Session,
+                                                             const FVector2D &ScreenPosition,
+                                                             APlayerController *PlayerController,
+                                                             FDIVEFocusTarget &OutPickTarget, FHitResult &OutHit)
 {
 	OutPickTarget = FDIVEFocusTarget::MakeDeviceRoot();
 	OutHit = FHitResult();
 
-	if (!Session.IsSessionActive() || !PlayerController || !Session.GetWorld())
+	if (!Session.IsSessionActive() || !PlayerController || PlayerController != Session.GetSessionController() ||
+	    !Session.GetWorld())
 	{
 		return false;
 	}
 
-	AActor* DeviceHost = Session.ActiveDeviceHost.Get();
-	UDIVEInspectableComponent* Inspectable = Session.ActiveInspectable.Get();
+	AActor *DeviceHost = Session.ActiveDeviceHost.Get();
+	UDIVEInspectableComponent *Inspectable = Session.ActiveInspectable.Get();
 	if (!DeviceHost || !Inspectable)
 	{
 		return false;
@@ -57,130 +57,123 @@ bool FDIVESessionPickOps::ResolvePickAtScreenPositionWithHit(
 	return DIVEPick::PickAtScreenPosition(Context, ScreenPosition, PlayerController, OutHit, OutPickTarget);
 }
 
-bool FDIVESessionPickOps::ExecutePrimaryActionAtScreenPosition(
-	UDIVESessionSubsystem& Session,
-	const FVector2D& ScreenPosition,
-	APlayerController* PlayerController)
+bool FDIVESessionPickOps::ExecutePrimaryActionAtScreenPosition(UDIVEMonitorSession &Session,
+                                                               const FVector2D &ScreenPosition,
+                                                               APlayerController *PlayerController)
 {
-	if (!Session.IsSessionActive() || Session.InteractionMode != EDIVESessionInteractionMode::Interact || !PlayerController)
+	if (!Session.IsSessionActive() || Session.InteractionMode != EDIVESessionInteractionMode::Interact ||
+	    !PlayerController)
 	{
 		return false;
+	}
+
+	if (FDIVESessionWidgetPointerOps::TryPress(Session, ScreenPosition, PlayerController))
+	{
+		return true;
 	}
 
 	FDIVEFocusTarget PickTarget;
 	FHitResult PickHit;
-	if (!ResolvePickAtScreenPositionWithHit(Session, ScreenPosition, PlayerController, PickTarget, PickHit)
-		|| PickTarget.Kind != EDIVEFocusKind::Primitive)
+	if (!ResolvePickAtScreenPositionWithHit(Session, ScreenPosition, PlayerController, PickTarget, PickHit) ||
+	    PickTarget.Kind != EDIVEFocusKind::Primitive)
 	{
 		return false;
 	}
 
-	UDIVEInspectableComponent* Inspectable = Session.ActiveInspectable.Get();
+	// Widget hits are consumed only by WidgetPointer; never run catalog primary on a panel.
+	if (Cast<UWidgetComponent>(PickHit.GetComponent()))
+	{
+		return false;
+	}
+
+	UDIVEInspectableComponent *Inspectable = Session.ActiveInspectable.Get();
 	if (!Inspectable)
 	{
 		return false;
 	}
 
-	UDIVEDeviceAction* PrimaryAction = nullptr;
+	UDIVEDeviceAction *PrimaryAction = nullptr;
 	FName TargetKey = NAME_None;
 	FName BindingId = NAME_None;
-	if (!Inspectable->TryResolvePrimaryAction(PickTarget, PrimaryAction, TargetKey, BindingId) || !PrimaryAction)
+	if (!Inspectable->TryResolvePrimaryAction(PickTarget, PrimaryAction, TargetKey, BindingId,
+	                                          Session.GetActionHost(Inspectable)) ||
+	    !PrimaryAction)
 	{
 		return false;
 	}
 
-	const FDIVEActionContext Context = Inspectable->MakeActionContext(
-		PickTarget,
-		TargetKey,
-		ScreenPosition,
-		PickHit,
-		BindingId);
+	const FDIVEActionContext Context =
+	    Inspectable->MakeActionContext(PickTarget, TargetKey, ScreenPosition, PickHit, BindingId);
 
 	return Session.ExecuteResolvedAction(PrimaryAction, Context, false);
 }
 
-void FDIVESessionPickOps::UpdatePickHover(
-	UDIVESessionSubsystem& Session,
-	const FVector2D& ScreenPosition,
-	APlayerController* PlayerController)
+void FDIVESessionPickOps::UpdatePickHover(UDIVEMonitorSession &Session, const FVector2D &ScreenPosition,
+                                          APlayerController *PlayerController)
 {
-	if (!Session.IsSessionActive()
-		|| Session.InteractionMode != EDIVESessionInteractionMode::Interact
-		|| Session.bContextMenuOpen
-		|| !PlayerController)
+	if (!Session.IsSessionActive() || Session.InteractionMode != EDIVESessionInteractionMode::Interact ||
+	    Session.bContextMenuOpen || Session.IsSessionGestureActive() || !PlayerController)
 	{
 		ClearPickHover(Session);
 		return;
 	}
-
-	UDIVEInspectableComponent* Inspectable = Session.ActiveInspectable.Get();
-	if (!Inspectable || !Inspectable->HasPickHoverOverlay())
-	{
-		ClearPickHover(Session);
-		return;
-	}
-
-	if (Session.bHasLastPickHoverScreenPosition
-		&& Session.PickHoverPrimitive.IsValid()
-		&& FVector2D::DistSquared(ScreenPosition, Session.LastPickHoverScreenPosition) <= PickHoverScreenEpsilonSq)
-	{
-		return;
-	}
-
-	Session.LastPickHoverScreenPosition = ScreenPosition;
-	Session.bHasLastPickHoverScreenPosition = true;
 
 	FDIVEFocusTarget PickTarget;
-	FHitResult UnusedHit;
-	if (!ResolvePickAtScreenPositionWithHit(Session, ScreenPosition, PlayerController, PickTarget, UnusedHit)
-		|| PickTarget.Kind != EDIVEFocusKind::Primitive)
+	FHitResult PickHit;
+	const bool bHitPrimitive =
+	    ResolvePickAtScreenPositionWithHit(Session, ScreenPosition, PlayerController, PickTarget, PickHit) &&
+	    PickTarget.Kind == EDIVEFocusKind::Primitive;
+	Session.CachedInteractPickHit = bHitPrimitive ? PickHit : FHitResult();
+	Session.bHasCachedInteractPick = true;
+
+	UDIVEInspectableComponent *Inspectable = Session.ActiveInspectable.Get();
+	UPrimitiveComponent *Primitive = bHitPrimitive ? PickTarget.Primitive.Get() : nullptr;
+	const bool bWidget = Primitive && Primitive->IsA(UWidgetComponent::StaticClass());
+	UMaterialInterface *OverlayMaterial = nullptr;
+	if (Inspectable && Primitive && Inspectable->IsPrimitiveInteractive(Primitive) && !bWidget)
 	{
-		ClearPickHover(Session);
-		return;
+		OverlayMaterial = Inspectable->ResolvePickHoverOverlayMaterial(PickTarget);
 	}
 
-	UPrimitiveComponent* Primitive = PickTarget.Primitive.Get();
-	if (!Primitive || !Inspectable->IsPrimitiveInteractive(Primitive))
-	{
-		ClearPickHover(Session);
-		return;
-	}
-
-	UMaterialInterface* OverlayMaterial = Inspectable->ResolvePickHoverOverlayMaterial(PickTarget);
 	if (!OverlayMaterial)
 	{
-		ClearPickHover(Session);
+		ClearHoverOverlay(Session);
+		FDIVESessionWidgetPointerOps::ApplyCachedPick(Session);
 		return;
 	}
 
 	if (Session.PickHoverPrimitive.Get() == Primitive)
 	{
+		if (Session.HoverPresentation)
+			Session.HoverPresentation->SetWorldTransform(Primitive->GetComponentTransform());
+		FDIVESessionWidgetPointerOps::ApplyCachedPick(Session);
 		return;
 	}
 
-	ClearPickHover(Session);
+	ClearHoverOverlay(Session);
 
-	UMaterialInterface* PreviousOverlay = nullptr;
-	if (UMeshComponent* Mesh = Cast<UMeshComponent>(Primitive))
-	{
-		PreviousOverlay = Mesh->GetOverlayMaterial();
-	}
-	SetMeshOverlayMaterial(Primitive, OverlayMaterial);
+	if (auto *SourceMesh = Cast<UStaticMeshComponent>(Primitive))
+		if (auto *Rig = Session.ActiveCameraRig.Get())
+		{
+			auto *Overlay = NewObject<UStaticMeshComponent>(Rig);
+			Overlay->SetStaticMesh(SourceMesh->GetStaticMesh());
+			Overlay->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Overlay->SetOnlyOwnerSee(true);
+			Overlay->SetCastShadow(false);
+			Overlay->SetWorldTransform(SourceMesh->GetComponentTransform());
+			for (int32 I = 0; I < SourceMesh->GetNumMaterials(); ++I)
+				Overlay->SetMaterial(I, OverlayMaterial);
+			Overlay->RegisterComponent();
+			Session.HoverPresentation = Overlay;
+		}
 	Session.PickHoverPrimitive = Primitive;
-	Session.PickHoverPreviousOverlay = PreviousOverlay;
+	FDIVESessionWidgetPointerOps::ApplyCachedPick(Session);
 }
 
-void FDIVESessionPickOps::ClearPickHover(UDIVESessionSubsystem& Session)
+void FDIVESessionPickOps::ClearPickHover(UDIVEMonitorSession &Session)
 {
-	if (UPrimitiveComponent* Primitive = Session.PickHoverPrimitive.Get())
-	{
-		// Restore whatever overlay material the primitive had before DIVE applied the hover
-		// highlight, so we don't destroy visual states owned by the device or other systems.
-		UMaterialInterface* Restore = Session.PickHoverPreviousOverlay.Get();
-		SetMeshOverlayMaterial(Primitive, Restore);
-	}
-
-	Session.PickHoverPrimitive.Reset();
-	Session.PickHoverPreviousOverlay.Reset();
-	Session.bHasLastPickHoverScreenPosition = false;
+	ClearHoverOverlay(Session);
+	Session.bHasCachedInteractPick = false;
+	Session.CachedInteractPickHit = FHitResult();
+	FDIVESessionWidgetPointerOps::ApplyCachedPick(Session);
 }

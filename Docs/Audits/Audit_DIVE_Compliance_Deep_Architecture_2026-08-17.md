@@ -1,3 +1,6 @@
+> Исторический аудит своего среза. Сохранённые выводы, планы и closure не являются текущим статусом реализации.
+> Действующий вход: [README](../../README.md); границы проверок: [TESTING](../TESTING.md).
+
 # Аудит DIVE — соответствие принципам, Pawn-deployment, мёртвый код, упрощение
 
 > **Дата:** 2026-08-17  
@@ -566,4 +569,3 @@ DIVE Input / Context Menu UI / GRIP Bridge AC **удалены** (нет `.h/.cp
 | Provider как чистый UObject-drive без ActorComponent | **Closed:** GRIP provider is UObject; Player is the AC implementor that forwards |
 
 Game module / `ASimpleCameraCharacter` DIVE не содержит: интеграция — компонент на pawn BP + `IA_*` в Content.
-

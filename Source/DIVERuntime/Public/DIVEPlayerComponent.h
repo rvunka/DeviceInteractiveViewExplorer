@@ -23,13 +23,8 @@ class APlayerController;
 class UDIVEContextMenuWidget;
 class UDIVEValueReadoutWidget;
 
-/** PC does not expose the previous FInputMode; restore approximates GameOnly vs GameAndUI. */
-UENUM()
-enum class EDIVEPreservedInputMode : uint8
-{
-	GameOnly,
-	GameAndUI
-};
+DECLARE_DYNAMIC_DELEGATE_RetVal_OneParam(bool, FDIVEAcquireInputLease, FGuid, Token);
+DECLARE_DYNAMIC_DELEGATE_OneParam(FDIVEReleaseInputLease, FGuid, Token);
 
 /**
  * Sole player-side DIVE ActorComponent: session input, chrome, context menu, optional Physical provider.
@@ -38,16 +33,34 @@ UCLASS(ClassGroup = (DIVE), meta = (BlueprintSpawnableComponent, DisplayName = "
 class DIVERUNTIME_API UDIVEPlayerComponent : public UActorComponent, public IDIVEPawnPhysicalDrive
 {
 	GENERATED_BODY()
+	friend class UDIVEMonitorPresenter;
 
-public:
+  public:
 	UDIVEPlayerComponent();
+	/** Inspect the device hit by this local player; project owns its input binding. */
+	UFUNCTION(BlueprintCallable, Category = "DIVE|Player")
+	bool HandleInspectUnderCursor();
+	UFUNCTION(BlueprintPure, Category = "DIVE|Player")
+	APlayerController *GetOwningPlayerController() const;
+
+	/** Host broker applies/restores the exact input mode; DIVE never guesses it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Input")
+	FDIVEAcquireInputLease AcquireInputLease;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Input")
+	FDIVEReleaseInputLease ReleaseInputLease;
+	UFUNCTION(BlueprintPure, Category = "DIVE|Input")
+	FGuid GetInputLeaseToken() const;
+	/** Called by the host broker before a successor takes input ownership. */
+	UFUNCTION(BlueprintCallable, Category = "DIVE|Input")
+	void RevokeInputLease(FGuid Token);
 
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
-	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
+	                           FActorComponentTickFunction *ThisTickFunction) override;
 
 #if WITH_EDITOR
-	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
+	virtual EDataValidationResult IsDataValid(FDataValidationContext &Context) const override;
 #endif
 
 	UFUNCTION(BlueprintCallable, Category = "DIVE|Input")
@@ -105,23 +118,29 @@ public:
 	void ReapplySessionInputMode();
 
 	UFUNCTION(BlueprintPure, Category = "DIVE")
-	UDIVEPawnPhysicalDriveProvider* GetPhysicalDriveProvider() const { return PhysicalDriveProvider; }
+	UDIVEPawnPhysicalDriveProvider *GetPhysicalDriveProvider() const
+	{
+		return PhysicalDriveProvider;
+	}
 
-	virtual bool CanBeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext& Context) const override;
-	virtual bool BeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext& Context) override;
+	virtual bool CanBeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext &Context) const override;
+	virtual bool BeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext &Context) override;
 	virtual void EndPawnPhysicalDrive_Implementation(bool bCommit) override;
 	virtual void HandlePawnPhysicalManualRotatePressed_Implementation() override;
 	virtual void HandlePawnPhysicalManualRotateReleased_Implementation() override;
 	virtual void HandlePawnPhysicalGrabHoldDistanceScroll_Implementation(float WheelDelta) override;
 
-	UPROPERTY(EditAnywhere, Instanced, Category = "DIVE|Player", meta = (
-		DisplayName = "Physical Drive Provider",
-		ToolTip = "Optional instanced backend (DIVE GRIP when DIVEGRIPBridge is enabled). Empty + Auto Create uses the class registered by the sibling plugin."))
+	UPROPERTY(
+	    EditAnywhere, Instanced, Category = "DIVE|Player",
+	    meta =
+	        (DisplayName = "Physical Drive Provider",
+	         ToolTip = "Explicit instanced backend. Select DIVE GRIP Physical Drive to use the optional GRIP adapter."))
 	TObjectPtr<UDIVEPawnPhysicalDriveProvider> PhysicalDriveProvider;
 
-	UPROPERTY(EditAnywhere, Category = "DIVE|Player", meta = (
-		DisplayName = "Auto Create Physical Drive Provider"))
-	bool bAutoCreatePhysicalDriveProvider = true;
+	UPROPERTY(meta = (DeprecatedProperty,
+	                  DeprecationMessage =
+	                      "Assign PhysicalDriveProvider explicitly; automatic global registration was removed"))
+	bool bAutoCreatePhysicalDriveProvider = false;
 
 	UPROPERTY(EditAnywhere, Category = "DIVE|Input")
 	bool bShowMouseCursorInSession = true;
@@ -129,9 +148,8 @@ public:
 	UPROPERTY(EditAnywhere, Category = "DIVE|Session Chrome")
 	bool bShowSessionChrome = true;
 
-	UPROPERTY(EditAnywhere, Category = "DIVE|Session Chrome", meta = (
-		EditCondition = "bShowSessionChrome",
-		DisplayName = "Session Chrome Widget Class"))
+	UPROPERTY(EditAnywhere, Category = "DIVE|Session Chrome",
+	          meta = (EditCondition = "bShowSessionChrome", DisplayName = "Session Chrome Widget Class"))
 	TSubclassOf<UDIVESessionChromeWidget> SessionChromeWidgetClass;
 
 	UPROPERTY(EditAnywhere, Category = "DIVE|Session Chrome", meta = (EditCondition = "bShowSessionChrome"))
@@ -146,10 +164,12 @@ public:
 	UPROPERTY(EditAnywhere, Category = "DIVE|Input")
 	bool bOverrideCameraSensitivity = false;
 
-	UPROPERTY(EditAnywhere, Category = "DIVE|Input", meta = (ClampMin = "0.01", EditCondition = "bOverrideCameraSensitivity"))
+	UPROPERTY(EditAnywhere, Category = "DIVE|Input",
+	          meta = (ClampMin = "0.01", EditCondition = "bOverrideCameraSensitivity"))
 	float OrbitSensitivity = 2.5f;
 
-	UPROPERTY(EditAnywhere, Category = "DIVE|Input", meta = (ClampMin = "0.01", EditCondition = "bOverrideCameraSensitivity"))
+	UPROPERTY(EditAnywhere, Category = "DIVE|Input",
+	          meta = (ClampMin = "0.01", EditCondition = "bOverrideCameraSensitivity"))
 	float ZoomSensitivity = 40.f;
 
 	UPROPERTY(EditAnywhere, Category = "DIVE|ContextMenu")
@@ -158,23 +178,21 @@ public:
 	UPROPERTY(EditAnywhere, Category = "DIVE|ContextMenu")
 	FDIVEContextMenuStyle MenuStyle;
 
-	UPROPERTY(EditAnywhere, Category = "DIVE|ContextMenu", meta = (
-		DisplayName = "Context Menu Widget Class"))
+	UPROPERTY(EditAnywhere, Category = "DIVE|ContextMenu", meta = (DisplayName = "Context Menu Widget Class"))
 	TSubclassOf<UDIVEContextMenuWidget> ContextMenuWidgetClass;
 
-	UPROPERTY(EditAnywhere, Category = "DIVE|Action|HUD", meta = (
-		DisplayName = "Value Readout Widget Class"))
+	UPROPERTY(EditAnywhere, Category = "DIVE|Action|HUD", meta = (DisplayName = "Value Readout Widget Class"))
 	TSubclassOf<UDIVEValueReadoutWidget> ValueReadoutWidgetClass;
 
 	UPROPERTY(EditAnywhere, Category = "DIVE|Action|HUD")
 	int32 ValueReadoutZOrder = 15;
 
-protected:
+  protected:
 	UFUNCTION()
-	void HandleSessionStarted(AActor* DeviceHost, class UDIVEInspectableComponent* Inspectable);
+	void HandleSessionStarted(AActor *DeviceHost, class UDIVEInspectableComponent *Inspectable);
 
 	UFUNCTION()
-	void HandleSessionEnded(EDIVESessionEndReason Reason, AActor* DeviceHost);
+	void HandleSessionEnded(EDIVESessionEndReason Reason, AActor *DeviceHost);
 
 	UFUNCTION()
 	void HandleInteractionModeChanged(EDIVESessionInteractionMode NewMode);
@@ -183,41 +201,26 @@ protected:
 	void HandleContextMenuVisibilityChanged(bool bIsOpen);
 
 	UFUNCTION()
-	void HandleContextMenuEntrySelected(UDIVEDeviceAction* Action, FName TargetKey, FName BindingId);
+	void HandleContextMenuEntrySelected(UDIVEDeviceAction *Action, FName TargetKey, FName BindingId);
 
 	UFUNCTION()
 	void HandleContextMenuDismissed();
 
 	UFUNCTION()
-	void HandleInteractionValueChanged(
-		UDIVEDeviceAction* Action,
-		const FDIVEActionContext& Context,
-		const FDIVEInteractionValue& Value);
+	void HandleInteractionValueChanged(UDIVEDeviceAction *Action, const FDIVEActionContext &Context,
+	                                   const FDIVEInteractionValue &Value);
 
+	UFUNCTION() void HandlePhysicalDriveEnded(const FDIVEDriveResult &Result);
 	void BindSessionDelegates();
 	void UnbindSessionDelegates();
 	void BeginSessionPresentation();
-	void ShowSessionChrome();
-	void HideSessionChrome();
-	void UpdateSessionChromeMode(EDIVESessionInteractionMode NewMode);
 	void ApplyPrimaryActionDragFromMouse();
-	bool TryGetCursorScreenPosition(FVector2D& OutScreenPosition) const;
-	void RoutePrimaryActionPressed(const FVector2D& ScreenPosition);
+	bool TryGetCursorScreenPosition(FVector2D &OutScreenPosition) const;
+	void RoutePrimaryActionPressed(const FVector2D &ScreenPosition);
 	void RoutePrimaryActionReleased();
 	bool ShouldSuppressSessionInput() const;
-	void ShowContextMenu();
-	void HideContextMenu();
-	void EnsureValueReadoutWidget();
-	void HideValueReadout();
 
-	UPROPERTY(Transient)
-	TObjectPtr<UDIVESessionChromeWidget> SessionChromeWidget;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UDIVEContextMenuWidget> ContextMenuWidget;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UDIVEValueReadoutWidget> ValueReadoutWidget;
+	UPROPERTY(Transient, Instanced) TObjectPtr<class UDIVEMonitorPresenter> Presenter;
 
 	bool bOrbitKeyHeld = false;
 	FVector2D PrimaryActionLastPosition = FVector2D::ZeroVector;
@@ -225,29 +228,18 @@ protected:
 	bool bHasLastOrbitMousePosition = false;
 	FVector2D LastOrbitMousePosition = FVector2D::ZeroVector;
 
-	class UDIVESessionSubsystem* GetSessionSubsystem() const;
-	class APlayerController* GetLocalPlayerController() const;
+	class UDIVEMonitorSession *GetSessionSubsystem() const;
+	class APlayerController *GetLocalPlayerController() const;
 	bool IsLocallyControlledOwner() const;
-	void CapturePreSessionInputState(APlayerController* PlayerController);
-	void RestorePreSessionInputState(APlayerController* PlayerController);
-	void ApplySessionInputMode(APlayerController* PlayerController);
-	void MaintainSessionInputFlags(APlayerController* PlayerController);
-	void ClearSessionPresentation(APlayerController* PlayerController);
+	void ClearSessionPresentation(APlayerController *PlayerController);
 	void ApplyOrbitFromMouseDelta();
 	void RefreshLocalControlState();
 	void HandleGainedLocalControl();
 	void HandleLostLocalControl();
 
-	bool bHasPreservedInputState = false;
-	bool bSessionAppliedInputFlags = false;
-	bool bPreservedShowMouseCursor = false;
-	bool bPreservedEnableClickEvents = false;
-	bool bPreservedEnableMouseOverEvents = false;
-	EDIVEPreservedInputMode PreservedInputMode = EDIVEPreservedInputMode::GameOnly;
-	EMouseCaptureMode PreservedMouseCaptureMode = EMouseCaptureMode::CapturePermanently;
-	EMouseLockMode PreservedMouseLockMode = EMouseLockMode::LockOnCapture;
 	bool bWasLocallyControlled = false;
 	bool bHasLocalControlSample = false;
 
-	TWeakObjectPtr<APlayerController> SessionPresentationController;
+	TWeakObjectPtr<class UDIVEMonitorSession> BoundSession;
+	FDIVEDriveHandle PhysicalDriveHandle;
 };

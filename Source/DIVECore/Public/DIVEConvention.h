@@ -15,6 +15,8 @@ inline constexpr float kDefaultZoomDistanceReference = 200.f;
 inline constexpr float kDefaultFocusOrbitFitMultiplier = 2.75f;
 inline constexpr float kDefaultFocusNearPaddingFactor = 1.2f;
 inline const FName kPickProxyTag = TEXT("DIVE.PickProxy");
+/** Picture-only mark after Stash disposition. Status remains Demounted (empty parent), not this tag. */
+inline const FName kStashComponentTag = TEXT("DIVE.Stash");
 inline const FName kSectionStandard = TEXT("Standard");
 inline const FName kSectionAdmin = TEXT("Admin");
 inline const FName kBindingBuiltInStandard = TEXT("BuiltIn.Standard");

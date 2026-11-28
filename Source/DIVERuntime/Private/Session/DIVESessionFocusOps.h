@@ -2,16 +2,12 @@
 
 #pragma once
 
-class UDIVESessionSubsystem;
+class UDIVEMonitorSession;
 
 struct FDIVESessionFocusOps
 {
-	static bool ApplyFocusTarget(
-		UDIVESessionSubsystem& Session,
-		const struct FDIVEFocusTarget& Target,
-		bool bPushToStack,
-		bool bBlendCamera,
-		bool bResetOrbitDistance);
+	static bool ApplyFocusTarget(UDIVEMonitorSession &Session, const struct FDIVEFocusTarget &Target, bool bPushToStack,
+	                             bool bBlendCamera, bool bResetOrbitDistance);
 
-	static bool ApplyInitialSessionFocus(UDIVESessionSubsystem& Session, FName InitialFocusId);
+	static bool ApplyInitialSessionFocus(UDIVEMonitorSession &Session, FName InitialFocusId);
 };

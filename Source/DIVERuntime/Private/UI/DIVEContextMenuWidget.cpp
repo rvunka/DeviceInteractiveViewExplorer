@@ -1,6 +1,7 @@
 // Copyright (c) 2026. All Rights Reserved.
 
 #include "UI/DIVEContextMenuWidget.h"
+#include "UI/DIVEPlayerViewport.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -15,8 +16,6 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "DIVEDeviceAction.h"
-#include "Engine/GameViewportClient.h"
-#include "Engine/Engine.h"
 #include "InputCoreTypes.h"
 #include "UI/SharedUmgStyle.h"
 
@@ -24,12 +23,12 @@ namespace
 {
 constexpr ESlateBrushDrawType::Type kDiveFlatBrushDrawAs = ESlateBrushDrawType::Image;
 
-FSlateBrush MakeDiveFlatColorBrush(const FLinearColor& Color)
+FSlateBrush MakeDiveFlatColorBrush(const FLinearColor &Color)
 {
 	return SharedUmgStyle::MakeFlatColorBrush(Color, kDiveFlatBrushDrawAs);
 }
 
-float GetViewportScaleSafe(const UObject* WorldContextObject)
+float GetViewportScaleSafe(const UObject *WorldContextObject)
 {
 	const float Scale = WorldContextObject ? UWidgetLayoutLibrary::GetViewportScale(WorldContextObject) : 1.f;
 	return Scale > KINDA_SMALL_NUMBER ? Scale : 1.f;
@@ -45,22 +44,12 @@ float OnePhysicalPixelInSlateUnits(float ViewportScale)
 	return 1.f / ViewportScale;
 }
 
-FVector2D GetViewportSizePixels()
-{
-	FVector2D Size(1920.f, 1080.f);
-	if (GEngine && GEngine->GameViewport)
-	{
-		GEngine->GameViewport->GetViewportSize(Size);
-	}
-	return Size;
-}
-
 FVector2D PixelToSlate(const FVector2D Pixel, const float ViewportScale)
 {
 	return Pixel / ViewportScale;
 }
 
-FButtonStyle MakeRowButtonStyle(const FDIVEContextMenuStyle& Style)
+FButtonStyle MakeRowButtonStyle(const FDIVEContextMenuStyle &Style)
 {
 	FButtonStyle ButtonStyle;
 	ButtonStyle.Normal = MakeDiveFlatColorBrush(FLinearColor::Transparent);
@@ -98,29 +87,26 @@ FName ResolveDiveMenuTypefaceName(EDIVEContextMenuTypeface Typeface)
 	}
 }
 
-FText FormatRowLabel(const FText& DisplayName, const bool bChecked)
+FText FormatRowLabel(const FText &DisplayName, const bool bChecked)
 {
 	if (!bChecked)
 	{
 		return DisplayName;
 	}
 
-	return FText::Format(
-		NSLOCTEXT("DIVE", "ContextMenuCheckedRow", "✓ {0}"),
-		DisplayName);
+	return FText::Format(NSLOCTEXT("DIVE", "ContextMenuCheckedRow", "✓ {0}"), DisplayName);
 }
 
 } // namespace
 
-UDIVEContextMenuWidget::UDIVEContextMenuWidget(const FObjectInitializer& ObjectInitializer)
-	: Super(ObjectInitializer)
+UDIVEContextMenuWidget::UDIVEContextMenuWidget(const FObjectInitializer &ObjectInitializer) : Super(ObjectInitializer)
 {
 	SetIsFocusable(true);
 }
 
 void UDIVEContextMenuActionButton::HandleClicked()
 {
-	if (UDIVEContextMenuWidget* Menu = OwnerWidget.Get())
+	if (UDIVEContextMenuWidget *Menu = OwnerWidget.Get())
 	{
 		Menu->HandleEntryClicked(Action, TargetKey, BindingId);
 	}
@@ -155,14 +141,14 @@ void UDIVEContextMenuWidget::NativeOnInitialized()
 	PanelBorder->AddChild(PanelSize);
 	OuterFrame->AddChild(PanelBorder);
 
-	if (UCanvasPanelSlot* DismissSlot = RootCanvas->AddChildToCanvas(DismissCapture))
+	if (UCanvasPanelSlot *DismissSlot = RootCanvas->AddChildToCanvas(DismissCapture))
 	{
 		DismissSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
 		DismissSlot->SetOffsets(FMargin(0.f));
 		DismissSlot->SetAlignment(FVector2D(0.f, 0.f));
 	}
 
-	if (UCanvasPanelSlot* PanelSlot = RootCanvas->AddChildToCanvas(OuterFrame))
+	if (UCanvasPanelSlot *PanelSlot = RootCanvas->AddChildToCanvas(OuterFrame))
 	{
 		PanelSlot->SetAutoSize(true);
 		PanelSlot->SetAnchors(FAnchors(0.f, 0.f, 0.f, 0.f));
@@ -170,7 +156,7 @@ void UDIVEContextMenuWidget::NativeOnInitialized()
 	}
 }
 
-FReply UDIVEContextMenuWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+FReply UDIVEContextMenuWidget::NativeOnKeyDown(const FGeometry &InGeometry, const FKeyEvent &InKeyEvent)
 {
 	if (InKeyEvent.GetKey() == EKeys::Escape)
 	{
@@ -181,9 +167,8 @@ FReply UDIVEContextMenuWidget::NativeOnKeyDown(const FGeometry& InGeometry, cons
 	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 }
 
-FReply UDIVEContextMenuWidget::NativeOnPreviewMouseButtonDown(
-	const FGeometry& InGeometry,
-	const FPointerEvent& InMouseEvent)
+FReply UDIVEContextMenuWidget::NativeOnPreviewMouseButtonDown(const FGeometry &InGeometry,
+                                                              const FPointerEvent &InMouseEvent)
 {
 	if (InMouseEvent.GetEffectingButton().IsValid() && OuterFrame)
 	{
@@ -208,7 +193,7 @@ void UDIVEContextMenuWidget::UpdateDismissCaptureSize()
 
 	// Stretch-fill the root canvas (slate viewport). Do not assign GetViewportSize pixels —
 	// those are a different space from CanvasPanelSlot at DPI ≠ 1.
-	if (UCanvasPanelSlot* DismissSlot = Cast<UCanvasPanelSlot>(DismissCapture->Slot))
+	if (UCanvasPanelSlot *DismissSlot = Cast<UCanvasPanelSlot>(DismissCapture->Slot))
 	{
 		DismissSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
 		DismissSlot->SetOffsets(FMargin(0.f));
@@ -222,39 +207,39 @@ void UDIVEContextMenuWidget::ApplyMenuSlotPosition()
 		return;
 	}
 
-	UCanvasPanelSlot* PanelSlot = Cast<UCanvasPanelSlot>(OuterFrame->Slot);
+	UCanvasPanelSlot *PanelSlot = Cast<UCanvasPanelSlot>(OuterFrame->Slot);
 	if (!PanelSlot)
 	{
 		return;
 	}
 
 	const float ViewportScale = GetViewportScaleSafe(this);
-	const FVector2D SlatePosition = ClampPositionToViewport(PixelToSlate(CachedScreenPosition, ViewportScale));
-	PanelSlot->SetPosition(FVector2D(
-		SnapSlateUnitsToPhysicalPixel(SlatePosition.X, ViewportScale),
-		SnapSlateUnitsToPhysicalPixel(SlatePosition.Y, ViewportScale)));
+	const FVector2D SlatePosition = ClampPositionToViewport(
+	    PixelToSlate(CachedScreenPosition - DIVEPlayerViewport::Get(GetOwningPlayer()).Origin, ViewportScale));
+	PanelSlot->SetPosition(FVector2D(SnapSlateUnitsToPhysicalPixel(SlatePosition.X, ViewportScale),
+	                                 SnapSlateUnitsToPhysicalPixel(SlatePosition.Y, ViewportScale)));
 }
 
-void UDIVEContextMenuWidget::SetStyle(const FDIVEContextMenuStyle& InStyle)
+void UDIVEContextMenuWidget::SetStyle(const FDIVEContextMenuStyle &InStyle)
 {
 	CachedStyle = InStyle;
 	RebuildList();
 }
 
-void UDIVEContextMenuWidget::SetEntries(const TArray<FDIVEContextMenuEntry>& Entries)
+void UDIVEContextMenuWidget::SetEntries(const TArray<FDIVEContextMenuEntry> &Entries)
 {
 	CachedEntries = Entries;
 	RebuildList();
 }
 
-void UDIVEContextMenuWidget::SetScreenPosition(const FVector2D& InScreenPosition)
+void UDIVEContextMenuWidget::SetScreenPosition(const FVector2D &InScreenPosition)
 {
 	CachedScreenPosition = InScreenPosition;
 	UpdateDismissCaptureSize();
 	ApplyMenuSlotPosition();
 }
 
-float UDIVEContextMenuWidget::GetSectionDividerHeight(const FText& Header) const
+float UDIVEContextMenuWidget::GetSectionDividerHeight(const FText &Header) const
 {
 	const float ViewportScale = GetViewportScaleSafe(this);
 	const float SectionSpacing = SnapSlateUnitsToPhysicalPixel(CachedStyle.SectionSpacing, ViewportScale);
@@ -274,7 +259,7 @@ float UDIVEContextMenuWidget::GetEstimatedMenuHeight() const
 
 	float Height = SnapSlateUnitsToPhysicalPixel(CachedStyle.PanelPadding * 2.f + 2.f, ViewportScale);
 
-	for (const FDIVEContextMenuEntry& Entry : CachedEntries)
+	for (const FDIVEContextMenuEntry &Entry : CachedEntries)
 	{
 		if (Entry.bIsSeparator)
 		{
@@ -289,10 +274,10 @@ float UDIVEContextMenuWidget::GetEstimatedMenuHeight() const
 	return Height;
 }
 
-FVector2D UDIVEContextMenuWidget::ClampPositionToViewport(const FVector2D& SlatePosition) const
+FVector2D UDIVEContextMenuWidget::ClampPositionToViewport(const FVector2D &SlatePosition) const
 {
 	const float ViewportScale = GetViewportScaleSafe(this);
-	const FVector2D ViewportSlate = PixelToSlate(GetViewportSizePixels(), ViewportScale);
+	const FVector2D ViewportSlate = PixelToSlate(DIVEPlayerViewport::Get(GetOwningPlayer()).Size, ViewportScale);
 
 	const float Margin = 6.f;
 	const float EstimatedWidth = CachedStyle.MenuWidth + CachedStyle.PanelPadding * 2.f + 2.f;
@@ -301,34 +286,26 @@ FVector2D UDIVEContextMenuWidget::ClampPositionToViewport(const FVector2D& Slate
 	const float MaxX = FMath::Max(Margin, ViewportSlate.X - EstimatedWidth - Margin);
 	const float MaxY = FMath::Max(Margin, ViewportSlate.Y - EstimatedHeight - Margin);
 
-	const FVector2D ClampedPosition(
-		FMath::Clamp(SlatePosition.X, Margin, MaxX),
-		FMath::Clamp(SlatePosition.Y, Margin, MaxY));
+	const FVector2D ClampedPosition(FMath::Clamp(SlatePosition.X, Margin, MaxX),
+	                                FMath::Clamp(SlatePosition.Y, Margin, MaxY));
 
-	return FVector2D(
-		SnapSlateUnitsToPhysicalPixel(ClampedPosition.X, ViewportScale),
-		SnapSlateUnitsToPhysicalPixel(ClampedPosition.Y, ViewportScale));
+	return FVector2D(SnapSlateUnitsToPhysicalPixel(ClampedPosition.X, ViewportScale),
+	                 SnapSlateUnitsToPhysicalPixel(ClampedPosition.Y, ViewportScale));
 }
 
 FSlateFontInfo UDIVEContextMenuWidget::ResolveRowFont() const
 {
-	return SharedUmgStyle::ResolveMenuFont(
-		CachedStyle.RowFont,
-		ResolveDiveMenuTypefaceName(CachedStyle.RowTypeface),
-		CachedStyle.RowFontSize,
-		24);
+	return SharedUmgStyle::ResolveMenuFont(CachedStyle.RowFont, ResolveDiveMenuTypefaceName(CachedStyle.RowTypeface),
+	                                       CachedStyle.RowFontSize, 24);
 }
 
 FSlateFontInfo UDIVEContextMenuWidget::ResolveSectionHeaderFont() const
 {
-	return SharedUmgStyle::ResolveMenuFont(
-		CachedStyle.RowFont,
-		ResolveDiveMenuTypefaceName(CachedStyle.RowTypeface),
-		CachedStyle.SectionHeaderFontSize,
-		24);
+	return SharedUmgStyle::ResolveMenuFont(CachedStyle.RowFont, ResolveDiveMenuTypefaceName(CachedStyle.RowTypeface),
+	                                       CachedStyle.SectionHeaderFontSize, 24);
 }
 
-void UDIVEContextMenuWidget::HandleEntryClicked(UDIVEDeviceAction* Action, FName TargetKey, FName BindingId)
+void UDIVEContextMenuWidget::HandleEntryClicked(UDIVEDeviceAction *Action, FName TargetKey, FName BindingId)
 {
 	if (Action)
 	{
@@ -336,7 +313,7 @@ void UDIVEContextMenuWidget::HandleEntryClicked(UDIVEDeviceAction* Action, FName
 	}
 }
 
-void UDIVEContextMenuWidget::AddSectionDivider(const FText& Header)
+void UDIVEContextMenuWidget::AddSectionDivider(const FText &Header)
 {
 	if (!EntryList || !WidgetTree)
 	{
@@ -346,91 +323,88 @@ void UDIVEContextMenuWidget::AddSectionDivider(const FText& Header)
 	const float ViewportScale = GetViewportScaleSafe(this);
 	const float SectionSpacing = SnapSlateUnitsToPhysicalPixel(CachedStyle.SectionSpacing, ViewportScale);
 	const float SeparatorHeight = OnePhysicalPixelInSlateUnits(ViewportScale);
-	const float HeaderHeight = Header.IsEmpty()
-		? 0.f
-		: SnapSlateUnitsToPhysicalPixel(CachedStyle.SectionHeaderHeight, ViewportScale);
+	const float HeaderHeight =
+	    Header.IsEmpty() ? 0.f : SnapSlateUnitsToPhysicalPixel(CachedStyle.SectionHeaderHeight, ViewportScale);
 	const float TotalHeight = GetSectionDividerHeight(Header);
 
-	USizeBox* DividerSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	USizeBox *DividerSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	DividerSize->SetHeightOverride(TotalHeight);
 	DividerSize->SetMinDesiredHeight(TotalHeight);
 	DividerSize->SetWidthOverride(CachedStyle.MenuWidth);
 
-	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	UVerticalBox *Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 
-	USizeBox* SpacerTop = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	USizeBox *SpacerTop = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	SpacerTop->SetHeightOverride(SectionSpacing);
 	SpacerTop->SetMinDesiredHeight(SectionSpacing);
 	Column->AddChildToVerticalBox(SpacerTop);
 
 	if (!Header.IsEmpty())
 	{
-		USizeBox* HeaderSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		USizeBox *HeaderSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 		HeaderSize->SetHeightOverride(HeaderHeight);
 		HeaderSize->SetMinDesiredHeight(HeaderHeight);
 
-		UTextBlock* HeaderLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+		UTextBlock *HeaderLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
 		HeaderLabel->SetText(Header);
 		HeaderLabel->SetFont(ResolveSectionHeaderFont());
 		HeaderLabel->SetJustification(ETextJustify::Left);
 		HeaderLabel->SetColorAndOpacity(FSlateColor(CachedStyle.SectionHeaderText));
 		HeaderSize->SetContent(HeaderLabel);
 
-		if (UVerticalBoxSlot* HeaderSlot = Column->AddChildToVerticalBox(HeaderSize))
+		if (UVerticalBoxSlot *HeaderSlot = Column->AddChildToVerticalBox(HeaderSize))
 		{
 			HeaderSlot->SetHorizontalAlignment(HAlign_Fill);
 			HeaderSlot->SetPadding(FMargin(CachedStyle.RowHorizontalPadding, 0.f));
 		}
 	}
 
-	USizeBox* LineSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	USizeBox *LineSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	LineSize->SetHeightOverride(SeparatorHeight);
 	LineSize->SetMinDesiredHeight(SeparatorHeight);
 
-	UImage* Line = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
+	UImage *Line = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
 	Line->SetBrush(MakeDiveFlatColorBrush(CachedStyle.SectionSeparator));
 	LineSize->SetContent(Line);
 
-	if (UVerticalBoxSlot* LineSlot = Column->AddChildToVerticalBox(LineSize))
+	if (UVerticalBoxSlot *LineSlot = Column->AddChildToVerticalBox(LineSize))
 	{
 		LineSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 		LineSlot->SetHorizontalAlignment(HAlign_Fill);
 		LineSlot->SetPadding(FMargin(CachedStyle.RowHorizontalPadding, 0.f));
 	}
 
-	USizeBox* SpacerBottom = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	USizeBox *SpacerBottom = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	SpacerBottom->SetHeightOverride(SectionSpacing);
 	SpacerBottom->SetMinDesiredHeight(SectionSpacing);
 	Column->AddChildToVerticalBox(SpacerBottom);
 
 	DividerSize->SetContent(Column);
 
-	if (UVerticalBoxSlot* RowSlot = EntryList->AddChildToVerticalBox(DividerSize))
+	if (UVerticalBoxSlot *RowSlot = EntryList->AddChildToVerticalBox(DividerSize))
 	{
 		RowSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 		RowSlot->SetHorizontalAlignment(HAlign_Fill);
 	}
 }
 
-void UDIVEContextMenuWidget::AddActionRow(
-	const FDIVEContextMenuEntry& Entry,
-	const FSlateFontInfo& RowFont,
-	const FButtonStyle& RowButtonStyle)
+void UDIVEContextMenuWidget::AddActionRow(const FDIVEContextMenuEntry &Entry, const FSlateFontInfo &RowFont,
+                                          const FButtonStyle &RowButtonStyle)
 {
 	if (!EntryList || !WidgetTree)
 	{
 		return;
 	}
 
-	USizeBox* RowSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	USizeBox *RowSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	const float ViewportScale = GetViewportScaleSafe(this);
 	const float RowHeight = SnapSlateUnitsToPhysicalPixel(CachedStyle.RowHeight, ViewportScale);
 	RowSize->SetHeightOverride(RowHeight);
 	RowSize->SetMinDesiredHeight(RowHeight);
 	RowSize->SetWidthOverride(CachedStyle.MenuWidth);
 
-	UDIVEContextMenuActionButton* RowButton =
-		WidgetTree->ConstructWidget<UDIVEContextMenuActionButton>(UDIVEContextMenuActionButton::StaticClass());
+	UDIVEContextMenuActionButton *RowButton =
+	    WidgetTree->ConstructWidget<UDIVEContextMenuActionButton>(UDIVEContextMenuActionButton::StaticClass());
 	RowButton->SetStyle(RowButtonStyle);
 	RowButton->SetIsEnabled(Entry.bEnabled);
 	RowButton->Action = Entry.Action;
@@ -438,12 +412,11 @@ void UDIVEContextMenuWidget::AddActionRow(
 	RowButton->BindingId = Entry.BindingId;
 	RowButton->OwnerWidget = this;
 
-	UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+	UTextBlock *Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
 	Label->SetText(FormatRowLabel(Entry.DisplayName, Entry.bChecked));
 	Label->SetFont(RowFont);
 	Label->SetJustification(ETextJustify::Left);
-	Label->SetColorAndOpacity(FSlateColor(
-		Entry.bEnabled ? CachedStyle.RowText : CachedStyle.RowDisabledText));
+	Label->SetColorAndOpacity(FSlateColor(Entry.bEnabled ? CachedStyle.RowText : CachedStyle.RowDisabledText));
 	RowButton->SetContent(Label);
 	RowSize->SetContent(RowButton);
 
@@ -452,7 +425,7 @@ void UDIVEContextMenuWidget::AddActionRow(
 		RowButton->OnClicked.AddDynamic(RowButton, &UDIVEContextMenuActionButton::HandleClicked);
 	}
 
-	if (UVerticalBoxSlot* RowSlot = EntryList->AddChildToVerticalBox(RowSize))
+	if (UVerticalBoxSlot *RowSlot = EntryList->AddChildToVerticalBox(RowSize))
 	{
 		RowSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 		RowSlot->SetHorizontalAlignment(HAlign_Fill);
@@ -477,7 +450,7 @@ void UDIVEContextMenuWidget::RebuildList()
 	const FSlateFontInfo RowFont = ResolveRowFont();
 	const FButtonStyle RowButtonStyle = MakeRowButtonStyle(CachedStyle);
 
-	for (const FDIVEContextMenuEntry& Entry : CachedEntries)
+	for (const FDIVEContextMenuEntry &Entry : CachedEntries)
 	{
 		if (Entry.bIsSeparator)
 		{

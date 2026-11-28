@@ -23,7 +23,9 @@ protected:
 	virtual void NativeOnInitialized() override;
 
 	void RebuildChrome();
+	void RefreshVerb();
 	FText ResolveModeLabel(EDIVESessionInteractionMode InMode) const;
+	FText ResolveModeVerb(EDIVESessionInteractionMode InMode) const;
 	FLinearColor ResolveModeTextColor(EDIVESessionInteractionMode InMode) const;
 
 	UPROPERTY(Transient)
@@ -34,6 +36,9 @@ protected:
 
 	UPROPERTY(Transient)
 	TObjectPtr<class UTextBlock> ModeLabel;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UTextBlock> ModeVerb;
 
 	UPROPERTY(Transient)
 	TObjectPtr<class UTextBlock> ModeHint;

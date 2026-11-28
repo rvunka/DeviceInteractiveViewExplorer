@@ -3,6 +3,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DIVETargetQuery.h"
+#include "DIVEHostCapabilities.h"
+#include "DIVEActionReason.h"
 #include "DIVETypes.h"
 #include "Engine/HitResult.h"
 #include "UObject/Object.h"
@@ -14,11 +17,24 @@ class UActorComponent;
 class UPrimitiveComponent;
 class UDIVEActionCondition;
 class UDIVEDeviceAction;
+class UDIVEActionExecutor;
+struct FDIVEActionHookScope;
+struct FDIVEActionPredicateScope;
+
+UENUM(BlueprintType)
+enum class EDIVEActionResourceScope : uint8
+{
+	Control,
+	Part,
+	Device
+};
 
 USTRUCT(BlueprintType)
 struct DIVECORE_API FDIVEActionContext
 {
 	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly, Category = "DIVE")
+	TWeakObjectPtr<UObject> HostOwner;
 
 	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
 	TObjectPtr<AActor> DeviceHost = nullptr;
@@ -36,6 +52,8 @@ struct DIVECORE_API FDIVEActionContext
 	/** Slot that produced this invocation. None if the action was not resolved from a binding. */
 	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
 	FName BindingId = NAME_None;
+	UPROPERTY(BlueprintReadOnly, Category = "DIVE") FGuid PartId;
+	UPROPERTY(BlueprintReadOnly, Category = "DIVE") EDIVEActionInputSource InputSource = EDIVEActionInputSource::Script;
 
 	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
 	FDIVEFocusTarget PickTarget;
@@ -56,6 +74,28 @@ struct DIVECORE_API FDIVEActionContext
 	FVector PickRayDir = FVector::ForwardVector;
 };
 
+/** Persistent context storage never owns scene objects. Resolve only for synchronous hooks/events. */
+USTRUCT()
+struct DIVECORE_API FDIVEActionContextSnapshot
+{
+	GENERATED_BODY()
+	void Capture(const FDIVEActionContext &Context);
+	FDIVEActionContext Resolve() const;
+	bool HasLostTarget() const
+	{
+		return bHadTarget && !Target.IsValid();
+	}
+
+  private:
+	UPROPERTY(Transient) FDIVEActionContext Metadata;
+	UPROPERTY(Transient) TWeakObjectPtr<AActor> DeviceHost;
+	UPROPERTY(Transient) TWeakObjectPtr<UActorComponent> SourceComponent;
+	UPROPERTY(Transient) TWeakObjectPtr<UPrimitiveComponent> Target;
+	UPROPERTY(Transient) TWeakObjectPtr<UPrimitiveComponent> PickPrimitive;
+	UPROPERTY(Transient) TWeakObjectPtr<USceneComponent> PickAnchor;
+	bool bHadTarget = false;
+};
+
 UENUM(BlueprintType)
 enum class EDIVEActionPresentation : uint8
 {
@@ -68,9 +108,8 @@ enum class EDIVEActionPresentation : uint8
 };
 
 /** True when ActionPres should appear for a Session or World menu builder. */
-inline bool ActionMatchesPresentationFilter(
-	const EDIVEActionPresentation ActionPres,
-	const EDIVEActionPresentation ForContext)
+inline bool ActionMatchesPresentationFilter(const EDIVEActionPresentation ActionPres,
+                                            const EDIVEActionPresentation ForContext)
 {
 	if (ActionPres == EDIVEActionPresentation::Both)
 	{
@@ -83,6 +122,8 @@ USTRUCT(BlueprintType)
 struct DIVECORE_API FDIVEActionDisplayState
 {
 	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "DIVE") EDIVEActionReason Reason = EDIVEActionReason::None;
 
 	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
 	FText DisplayName;
@@ -123,6 +164,13 @@ struct DIVECORE_API FDIVEInteractionValue
 	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
 	float AbsoluteMax = 0.f;
 
+	/** Explicit domain endpoints; AbsoluteMax is an endpoint when this is true. */
+	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
+	bool bHasDomainRange = false;
+
+	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
+	float AbsoluteMin = 0.f;
+
 	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
 	EDIVEInteractionValueUnit Unit = EDIVEInteractionValueUnit::None;
 
@@ -161,89 +209,147 @@ struct DIVECORE_API FDIVEInteractionUpdate
 
 namespace DIVE
 {
-	DIVECORE_API FText FormatInteractionValueReadout(const FText& Label, const FDIVEInteractionValue& Value);
+DIVECORE_API FText FormatInteractionValueReadout(const FText &Label, const FDIVEInteractionValue &Value);
 }
 
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
-	FOnDIVEActionExecuted,
-	UDIVEDeviceAction*,
-	Action,
-	const FDIVEActionContext&,
-	Context);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnDIVEActionExecuted, UDIVEDeviceAction *, Action,
+                                             const FDIVEActionContext &, Context);
 
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(
-	FOnDIVEActionValueChanged,
-	UDIVEDeviceAction*,
-	Action,
-	const FDIVEActionContext&,
-	Context,
-	const FDIVEInteractionValue&,
-	Value);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnDIVEActionValueChanged, UDIVEDeviceAction *, Action,
+                                               const FDIVEActionContext &, Context, const FDIVEInteractionValue &,
+                                               Value);
 
 UCLASS(Abstract, Blueprintable, BlueprintType, EditInlineNew, DefaultToInstanced,
-	meta = (DisplayName = "DIVE Action Condition"))
+       meta = (DisplayName = "DIVE Action Condition"))
 class DIVECORE_API UDIVEActionCondition : public UObject
 {
 	GENERATED_BODY()
 
-public:
+  public:
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Condition")
-	bool Evaluate(const FDIVEActionContext& Context) const;
-	virtual bool Evaluate_Implementation(const FDIVEActionContext& Context) const;
+	bool Evaluate(const FDIVEActionContext &Context) const;
+	virtual bool Evaluate_Implementation(const FDIVEActionContext &Context) const;
 };
 
-/** Instant action. Params on the instance. Continuous drives may keep per-primitive rest on the Inspectable copy. */
+/** Authoring parameters and per-execution hooks. Persistent control state belongs to the device. */
 UCLASS(Abstract, Blueprintable, BlueprintType, EditInlineNew, DefaultToInstanced)
 class DIVECORE_API UDIVEDeviceAction : public UObject
 {
 	GENERATED_BODY()
 
-public:
+  public:
+	/** Development actions must never be serialized in a production Catalog. */
+	virtual bool IsDevelopmentOnly() const
+	{
+		return false;
+	}
 	/** Empty = class display name. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Action")
 	FText DisplayName;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Action", meta = (
-		ToolTip = "Session = camera DIVE menu only. World = standing-VR / headless host only. Both = default for catalog ops."))
+	UPROPERTY(
+	    EditAnywhere, BlueprintReadWrite, Category = "Action",
+	    meta =
+	        (ToolTip =
+	             "Session = camera DIVE menu only. World = standing-VR / headless host only. Both = default for catalog ops."))
 	EDIVEActionPresentation Presentation = EDIVEActionPresentation::Both;
 
-	UPROPERTY(EditAnywhere, Instanced, BlueprintReadOnly, Category = "Action", meta = (
-		ToolTip = "Optional. None = always show. DIVE Action Condition BP for Evaluate."))
+	UPROPERTY(EditAnywhere, Instanced, BlueprintReadOnly, Category = "Action",
+	          meta = (ToolTip = "Optional. None = always show. DIVE Action Condition BP for Evaluate."))
 	TObjectPtr<UDIVEActionCondition> Condition;
+
+	/**
+	 * Optional retarget for who moves / who Execute uses as Context.Target.
+	 * Empty = keep the pick (legacy). Does not change PickTarget (Focus/Isolate/Delete stay on the hit).
+	 * Prefer Component Name or Tag of the driven mesh — not PartId of an anchor.
+	 */
+	UPROPERTY(
+	    EditAnywhere, BlueprintReadWrite, Category = "Action|Drive Target",
+	    meta =
+	        (ToolTip =
+	             "Empty = drive/execute the picked primitive. Otherwise resolve to one mesh (socket→lever). Query only — no component picker (Catalog DuplicateObject)."))
+	FDIVETargetQuery DriveTarget;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Action",
+	          meta = (Bitmask, BitmaskEnum = "/Script/DIVECore.EDIVEHostCapability"))
+	int32 RequiredCapabilities = int32(EDIVEHostCapability::Mutate);
+	/** Custom mutations conservatively reserve the entire registered part unless narrowed explicitly. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Action|Resources")
+	EDIVEActionResourceScope ResourceScope = EDIVEActionResourceScope::Part;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Action|Resources")
+	TArray<FDIVETargetQuery> AdditionalResources;
+
+	/** Device mutations reserve the resolved target (or device for targetless operations). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Action")
+	bool bRequiresTargetClaim = true;
 
 	/** Fan-out from UDIVEInspectableComponent::NotifyActionExecuted after a successful Execute/Begin. */
 	UPROPERTY(BlueprintAssignable, Category = "Action")
 	FOnDIVEActionExecuted OnExecuted;
 
-	virtual UWorld* GetWorld() const override;
+	virtual UWorld *GetWorld() const override;
+	virtual void ProcessEvent(UFunction *Function, void *Parameters) override;
 
 	/** Injected by FDIVEActionWorldScope when Outer has no world (templates, tests). */
-	void SetExecutionWorld(UWorld* InWorld) { ExecutionWorld = InWorld; }
-	UWorld* GetExecutionWorld() const { return ExecutionWorld.Get(); }
+	void SetExecutionWorld(UWorld *InWorld)
+	{
+		ExecutionWorld = InWorld;
+	}
+	UWorld *GetExecutionWorld() const
+	{
+		return ExecutionWorld.Get();
+	}
+
+	virtual void ResetExecutionState()
+	{
+		ExecutionWorld.Reset();
+		OnExecuted.Clear();
+	}
+	void SetDefinitionSource(const UDIVEDeviceAction *Source)
+	{
+		DefinitionSource = Source;
+		bDefinitionCopy = true;
+	}
+	const UDIVEDeviceAction *GetDefinitionSource() const
+	{
+		return bDefinitionCopy ? DefinitionSource.Get() : this;
+	}
 
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Action")
-	bool CanExecute(const FDIVEActionContext& Context) const;
-	virtual bool CanExecute_Implementation(const FDIVEActionContext& Context) const;
+	bool CanExecute(const FDIVEActionContext &Context) const;
+	virtual bool CanExecute_Implementation(const FDIVEActionContext &Context) const;
 
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Action")
-	FDIVEActionDisplayState GetDisplayState(const FDIVEActionContext& Context) const;
-	virtual FDIVEActionDisplayState GetDisplayState_Implementation(const FDIVEActionContext& Context) const;
+	FDIVEActionDisplayState GetDisplayState(const FDIVEActionContext &Context) const;
+	virtual FDIVEActionDisplayState GetDisplayState_Implementation(const FDIVEActionContext &Context) const;
 
-	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Action")
-	bool Execute(const FDIVEActionContext& Context);
-	virtual bool Execute_Implementation(const FDIVEActionContext& Context);
+  protected:
+	UFUNCTION(BlueprintNativeEvent, Category = "Action", meta = (BlueprintProtected = "true"))
+	bool Execute(const FDIVEActionContext &Context);
 
+  protected:
+	virtual bool Execute_Implementation(const FDIVEActionContext &Context);
+
+  public:
 	FText GetResolvedDisplayName() const;
 
-private:
+  private:
+	friend struct FDIVEActionHookScope;
+	friend class UDIVEActionExecutor;
+	friend struct FDIVEActionPredicateScope;
+	TOptional<bool> PreparedCondition;
+	bool EvaluateOwnCondition(const FDIVEActionContext &Context) const;
+	bool DispatchExecute(const FDIVEActionContext &Context);
+	FName AuthorizedHook;
 	TWeakObjectPtr<UWorld> ExecutionWorld;
+	TWeakObjectPtr<const UDIVEDeviceAction> DefinitionSource;
+	bool bDefinitionCopy = false;
 };
 
 /** RAII: binds Action's execution world for the duration of the scope, then restores the previous world. */
 struct DIVECORE_API FDIVEActionWorldScope
 {
-	FDIVEActionWorldScope(UDIVEDeviceAction* InAction, UWorld* InWorld)
-		: Action(InAction)
+	FDIVEActionWorldScope(UDIVEDeviceAction *InAction, UWorld *InWorld) : Action(InAction)
 	{
 		if (Action)
 		{
@@ -260,11 +366,11 @@ struct DIVECORE_API FDIVEActionWorldScope
 		}
 	}
 
-	FDIVEActionWorldScope(const FDIVEActionWorldScope&) = delete;
-	FDIVEActionWorldScope& operator=(const FDIVEActionWorldScope&) = delete;
+	FDIVEActionWorldScope(const FDIVEActionWorldScope &) = delete;
+	FDIVEActionWorldScope &operator=(const FDIVEActionWorldScope &) = delete;
 
-private:
-	UDIVEDeviceAction* Action = nullptr;
+  private:
+	UDIVEDeviceAction *Action = nullptr;
 	TWeakObjectPtr<UWorld> PreviousWorld;
 };
 
@@ -274,54 +380,87 @@ class DIVECORE_API UDIVEContinuousDeviceAction : public UDIVEDeviceAction
 {
 	GENERATED_BODY()
 
-public:
+  public:
 	UPROPERTY(BlueprintAssignable, Category = "Action")
 	FOnDIVEActionValueChanged OnValueChanged;
+	virtual void ResetExecutionState() override
+	{
+		Super::ResetExecutionState();
+		OnValueChanged.Clear();
+		NotifyInteractionCompleted();
+	}
 
-	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Action")
-	bool BeginInteraction(const FDIVEActionContext& Context);
-	virtual bool BeginInteraction_Implementation(const FDIVEActionContext& Context);
+  protected:
+	UFUNCTION(BlueprintNativeEvent, Category = "Action", meta = (BlueprintProtected = "true"))
+	bool BeginInteraction(const FDIVEActionContext &Context);
 
-	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Action")
-	void UpdateInteraction(const FDIVEInteractionUpdate& Update);
-	virtual void UpdateInteraction_Implementation(const FDIVEInteractionUpdate& Update);
+  protected:
+	virtual bool BeginInteraction_Implementation(const FDIVEActionContext &Context);
 
-	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Action")
+  protected:
+	UFUNCTION(BlueprintNativeEvent, Category = "Action", meta = (BlueprintProtected = "true"))
+	void UpdateInteraction(const FDIVEInteractionUpdate &Update);
+
+  protected:
+	virtual void UpdateInteraction_Implementation(const FDIVEInteractionUpdate &Update);
+
+  protected:
+	UFUNCTION(BlueprintNativeEvent, Category = "Action", meta = (BlueprintProtected = "true"))
 	void EndInteraction(bool bCommit);
+
+  protected:
 	virtual void EndInteraction_Implementation(bool bCommit);
 
+  public:
 	UFUNCTION(BlueprintCallable, Category = "Action")
-	bool IsInteractionActive() const { return bInteractionActive; }
+	bool IsInteractionActive() const
+	{
+		return bInteractionActive;
+	}
 
 	/** Called by the session before Begin so NotifyInteractionValue / NotifyValueChanged in Begin has Context. */
-	void MarkInteractionActive(const FDIVEActionContext& Context = FDIVEActionContext());
+	void MarkInteractionActive(const FDIVEActionContext &Context = FDIVEActionContext());
+	UFUNCTION(BlueprintPure, Category = "Action")
+	FDIVEActionContext GetInteractionContext() const;
 
-	UFUNCTION(BlueprintCallable, Category = "Action", meta = (
-		ToolTip = "Broadcast OnValueChanged with Normalized only (Unit = None). Context is the one from Begin."))
+	UFUNCTION(
+	    BlueprintCallable, Category = "Action",
+	    meta =
+	        (ToolTip = "Broadcast OnValueChanged with Normalized only (Unit = None). Context is the one from Begin."))
 	void NotifyValueChanged(float NormalizedValue);
 
-	UFUNCTION(BlueprintCallable, Category = "Action", meta = (
-		ToolTip = "Broadcast OnValueChanged with Absolute + Unit for the value HUD. Normalized is clamped 0..1."))
-	void NotifyInteractionValue(const FDIVEInteractionValue& Value);
+	UFUNCTION(
+	    BlueprintCallable, Category = "Action",
+	    meta =
+	        (ToolTip = "Broadcast OnValueChanged with Absolute + Unit for the value HUD. Normalized is clamped 0..1."))
+	void NotifyInteractionValue(const FDIVEInteractionValue &Value);
 
-	UFUNCTION(BlueprintCallable, Category = "Action", meta = (
-		ToolTip = "Self-complete; session closes the continuous slot on the next update."))
+	UFUNCTION(BlueprintCallable, Category = "Action",
+	          meta = (ToolTip = "Self-complete; session closes the continuous slot on the next update."))
 	void NotifyInteractionCompleted();
 
-	virtual bool Execute_Implementation(const FDIVEActionContext& Context) override;
+  protected:
+	virtual bool Execute_Implementation(const FDIVEActionContext &Context) override;
 
-protected:
+  protected:
 	UPROPERTY(Transient)
 	bool bInteractionActive = false;
 
-	UPROPERTY(Transient)
-	FDIVEActionContext ActiveInteractionContext;
+  private:
+	friend class UDIVEActionExecutor;
+	bool DispatchBegin(const FDIVEActionContext &Context);
+	void DispatchUpdate(const FDIVEInteractionUpdate &Update);
+	void DispatchEnd(bool bCommit);
+
+	UPROPERTY(Transient) FDIVEActionContextSnapshot ActiveContext;
 };
 
 USTRUCT(BlueprintType)
 struct DIVECORE_API FDIVEContextMenuEntry
 {
 	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "DIVE") EDIVEActionReason Reason = EDIVEActionReason::None;
 
 	UPROPERTY(BlueprintReadOnly, Category = "DIVE")
 	TObjectPtr<UDIVEDeviceAction> Action = nullptr;
@@ -332,7 +471,8 @@ struct DIVECORE_API FDIVEContextMenuEntry
 	UPROPERTY(BlueprintReadOnly, Category = "DIVE")
 	bool bEnabled = true;
 
-	/** True when the action is in a "checked" (active/on) state. Widgets should render a checkmark or similar indicator. */
+	/** True when the action is in a "checked" (active/on) state. Widgets should render a checkmark or similar
+	 * indicator. */
 	UPROPERTY(BlueprintReadOnly, Category = "DIVE")
 	bool bChecked = false;
 
@@ -344,4 +484,32 @@ struct DIVECORE_API FDIVEContextMenuEntry
 
 	UPROPERTY(BlueprintReadOnly, Category = "DIVE")
 	bool bIsSeparator = false;
+};
+
+/** Only the executor can authorize an individual hook. Event callbacks do not inherit permission. */
+struct DIVECORE_API FDIVEActionHookScope
+{
+	~FDIVEActionHookScope();
+	FDIVEActionHookScope(const FDIVEActionHookScope &) = delete;
+	FDIVEActionHookScope &operator=(const FDIVEActionHookScope &) = delete;
+
+  private:
+	friend class UDIVEActionExecutor;
+	FDIVEActionHookScope(UDIVEDeviceAction *InAction, FName Hook);
+	UDIVEDeviceAction *Action = nullptr;
+	FName Previous;
+};
+
+/** One condition evaluation per Prepare, reused by legacy display/CanExecute adapters. */
+struct DIVECORE_API FDIVEActionPredicateScope
+{
+	~FDIVEActionPredicateScope();
+	FDIVEActionPredicateScope(const FDIVEActionPredicateScope &) = delete;
+	FDIVEActionPredicateScope &operator=(const FDIVEActionPredicateScope &) = delete;
+
+  private:
+	friend class UDIVEActionExecutor;
+	FDIVEActionPredicateScope(UDIVEDeviceAction *InAction, bool Result);
+	UDIVEDeviceAction *Action = nullptr;
+	TOptional<bool> Previous;
 };

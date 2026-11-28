@@ -14,19 +14,22 @@ public class DIVERuntimeDev : ModuleRules
 			"CoreUObject",
 			"Engine",
 			"InputCore",
+			"UMG",
 			"DIVECore",
-			"DIVERuntime",
-			"SharedPluginUtils"
+			"DIVERuntime"
 		});
+
+		PrivateDependencyModuleNames.AddRange(new [] { "Json", "Slate", "SlateCore", "SharedPluginUtils" });
 
 		// Dump console lives in DIVEUncooked (UnrealEd). Instantiating that module
 		// from a game target constructor pulls UnrealEd and fails makefile generation.
 		if (Target.bBuildEditor)
 		{
-			PublicDependencyModuleNames.Add("DIVEUncooked");
+			PrivateDependencyModuleNames.Add("DIVEUncooked");
 			PrivateDependencyModuleNames.Add("DataValidation");
 		}
 
+		// Project wiring acceptance uses an explicit Pawn path; it contains no project asset defaults.
 		// GRIP is DIVEGRIPBridge-only. Linking GRIPRuntime here would force Optional GRIP on this .uplugin.
 	}
 }

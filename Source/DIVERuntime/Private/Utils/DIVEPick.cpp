@@ -12,14 +12,14 @@ namespace DIVEPick
 {
 namespace
 {
-bool IsComponentPartOfDeviceHost(const USceneComponent* Component, const AActor* DeviceHost)
+bool IsComponentPartOfDeviceHost(const USceneComponent *Component, const AActor *DeviceHost)
 {
 	if (!Component || !DeviceHost)
 	{
 		return false;
 	}
 
-	if (const AActor* Owner = Component->GetOwner())
+	if (const AActor *Owner = Component->GetOwner())
 	{
 		if (Owner == DeviceHost || Owner->IsAttachedTo(DeviceHost))
 		{
@@ -27,7 +27,7 @@ bool IsComponentPartOfDeviceHost(const USceneComponent* Component, const AActor*
 		}
 	}
 
-	for (const USceneComponent* Current = Component; Current; Current = Current->GetAttachParent())
+	for (const USceneComponent *Current = Component; Current; Current = Current->GetAttachParent())
 	{
 		if (Current->GetOwner() == DeviceHost)
 		{
@@ -39,12 +39,8 @@ bool IsComponentPartOfDeviceHost(const USceneComponent* Component, const AActor*
 }
 } // namespace
 
-bool PickAtScreenPosition(
-	const FSessionPickContext& Context,
-	const FVector2D& ScreenPosition,
-	APlayerController* PlayerController,
-	FHitResult& OutHit,
-	FDIVEFocusTarget& OutTarget)
+bool PickAtScreenPosition(const FSessionPickContext &Context, const FVector2D &ScreenPosition,
+                          APlayerController *PlayerController, FHitResult &OutHit, FDIVEFocusTarget &OutTarget)
 {
 	OutTarget = FDIVEFocusTarget::MakeDeviceRoot();
 	OutHit = FHitResult();
@@ -67,27 +63,25 @@ bool PickAtScreenPosition(
 		QueryParams.AddIgnoredActor(Context.IgnoredActor);
 	}
 
+	for (const auto &Hidden : PlayerController->HiddenPrimitiveComponents)
+		if (Hidden.IsValid())
+			QueryParams.AddIgnoredComponent(Hidden.Get());
 	const FVector TraceEnd = WorldOrigin + WorldDirection * 100000.f;
 	TArray<FHitResult> Hits;
-	if (!Context.World->LineTraceMultiByChannel(
-		Hits,
-		WorldOrigin,
-		TraceEnd,
-		Context.TraceChannel,
-		QueryParams)
-		|| Hits.IsEmpty())
+	if (!Context.World->LineTraceMultiByChannel(Hits, WorldOrigin, TraceEnd, Context.TraceChannel, QueryParams) ||
+	    Hits.IsEmpty())
 	{
 		return false;
 	}
 
 	// Prefer collision pick-proxies (Box/Sphere/Capsule or DIVE.PickProxy) over the shell mesh
 	// that usually sits in front of them on Visibility traces.
-	const FHitResult* ChosenHit = nullptr;
-	const FHitResult* FirstInteractiveHit = nullptr;
+	const FHitResult *ChosenHit = nullptr;
+	const FHitResult *FirstInteractiveHit = nullptr;
 
-	for (const FHitResult& Hit : Hits)
+	for (const FHitResult &Hit : Hits)
 	{
-		UPrimitiveComponent* HitPrimitive = Hit.GetComponent();
+		UPrimitiveComponent *HitPrimitive = Hit.GetComponent();
 		if (!HitPrimitive || !IsComponentPartOfDeviceHost(HitPrimitive, Context.DeviceHost))
 		{
 			continue;
@@ -120,7 +114,7 @@ bool PickAtScreenPosition(
 		return false;
 	}
 
-	UPrimitiveComponent* ChosenPrimitive = ChosenHit->GetComponent();
+	UPrimitiveComponent *ChosenPrimitive = ChosenHit->GetComponent();
 	if (!ChosenPrimitive)
 	{
 		return false;
@@ -131,4 +125,4 @@ bool PickAtScreenPosition(
 	OutTarget = FDIVEFocusTarget::FromPrimitive(ChosenPrimitive, SemanticPartId);
 	return true;
 }
-}
+} // namespace DIVEPick

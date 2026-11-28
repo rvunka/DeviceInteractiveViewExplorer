@@ -103,4 +103,40 @@ inline void CollectAttachedPrimitives(USceneComponent* Root, TArray<UPrimitiveCo
 		Stack.Append(Current->GetAttachChildren());
 	}
 }
+
+/** True when attach-parent exists and that parent's owner is still in the device actor tree. */
+inline bool IsPrimitiveSeatedOnDevice(const UPrimitiveComponent* Primitive, AActor* DeviceHost)
+{
+	if (!Primitive || !DeviceHost)
+	{
+		return false;
+	}
+
+	const USceneComponent* Parent = Primitive->GetAttachParent();
+	if (!Parent)
+	{
+		return false;
+	}
+
+	const AActor* ParentOwner = Parent->GetOwner();
+	if (!ParentOwner)
+	{
+		return false;
+	}
+
+	bool bParentOwnerOnDevice = false;
+	ForEachDeviceActor(DeviceHost, [ParentOwner, &bParentOwnerOnDevice](AActor* Actor)
+	{
+		if (Actor == ParentOwner)
+		{
+			bParentOwnerOnDevice = true;
+		}
+	});
+	return bParentOwnerOnDevice;
+}
+
+inline bool IsPrimitiveDemountedFromDevice(const UPrimitiveComponent* Primitive, AActor* DeviceHost)
+{
+	return !IsPrimitiveSeatedOnDevice(Primitive, DeviceHost);
+}
 }

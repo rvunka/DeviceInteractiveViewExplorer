@@ -1,6 +1,7 @@
 // Copyright (c) 2026. All Rights Reserved.
 
 #include "UI/DIVEValueReadoutWidget.h"
+#include "UI/DIVEPlayerViewport.h"
 
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
@@ -20,15 +21,14 @@ constexpr float ChipMarginSlate = 8.f;
 const FVector2D ChipWorldOffsetSlate(18.f, -14.f);
 const FVector2D ChipCursorOffsetSlate(16.f, 18.f);
 
-float ViewportScaleSafe(const UObject* WorldContext)
+float ViewportScaleSafe(const UObject *WorldContext)
 {
 	const float Scale = WorldContext ? UWidgetLayoutLibrary::GetViewportScale(WorldContext) : 1.f;
 	return Scale > KINDA_SMALL_NUMBER ? Scale : 1.f;
 }
-}
+} // namespace
 
-UDIVEValueReadoutWidget::UDIVEValueReadoutWidget(const FObjectInitializer& ObjectInitializer)
-	: Super(ObjectInitializer)
+UDIVEValueReadoutWidget::UDIVEValueReadoutWidget(const FObjectInitializer &ObjectInitializer) : Super(ObjectInitializer)
 {
 	SetVisibility(ESlateVisibility::Collapsed);
 }
@@ -61,15 +61,13 @@ void UDIVEValueReadoutWidget::RebuildChip()
 
 	ChipBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ChipBorder"));
 	ChipBorder->SetPadding(FMargin(8.f, 4.f));
-	ChipBorder->SetBrush(SharedUmgStyle::MakeFlatColorBrush(
-		FLinearColor(0.07f, 0.08f, 0.09f, 0.92f),
-		ESlateBrushDrawType::Image));
+	ChipBorder->SetBrush(
+	    SharedUmgStyle::MakeFlatColorBrush(FLinearColor(0.07f, 0.08f, 0.09f, 0.92f), ESlateBrushDrawType::Image));
 
-	UBorder* Outline = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ChipOutline"));
+	UBorder *Outline = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ChipOutline"));
 	Outline->SetPadding(FMargin(1.f));
-	Outline->SetBrush(SharedUmgStyle::MakeFlatColorBrush(
-		FLinearColor(0.22f, 0.24f, 0.26f, 0.95f),
-		ESlateBrushDrawType::Image));
+	Outline->SetBrush(
+	    SharedUmgStyle::MakeFlatColorBrush(FLinearColor(0.22f, 0.24f, 0.26f, 0.95f), ESlateBrushDrawType::Image));
 	Outline->SetContent(ChipBorder);
 
 	LabelText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("LabelText"));
@@ -87,7 +85,7 @@ void UDIVEValueReadoutWidget::RebuildChip()
 	}
 }
 
-void UDIVEValueReadoutWidget::SetReadout(FText Label, const FDIVEInteractionValue& Value)
+void UDIVEValueReadoutWidget::SetReadout(FText Label, const FDIVEInteractionValue &Value)
 {
 	if (LabelText)
 	{
@@ -98,7 +96,7 @@ void UDIVEValueReadoutWidget::SetReadout(FText Label, const FDIVEInteractionValu
 	UpdateChipPosition();
 }
 
-void UDIVEValueReadoutWidget::SetWorldAnchor(UPrimitiveComponent* Primitive)
+void UDIVEValueReadoutWidget::SetWorldAnchor(UPrimitiveComponent *Primitive)
 {
 	WorldAnchor = Primitive;
 	UpdateChipPosition();
@@ -112,7 +110,7 @@ void UDIVEValueReadoutWidget::ClearReadout()
 
 void UDIVEValueReadoutWidget::UpdateChipPosition()
 {
-	APlayerController* PlayerController = GetOwningPlayer();
+	APlayerController *PlayerController = GetOwningPlayer();
 	if (!PlayerController)
 	{
 		return;
@@ -121,14 +119,11 @@ void UDIVEValueReadoutWidget::UpdateChipPosition()
 	FVector2D Slate = FVector2D::ZeroVector;
 	bool bHaveSlate = false;
 
-	if (const UPrimitiveComponent* Primitive = WorldAnchor.Get())
+	if (const UPrimitiveComponent *Primitive = WorldAnchor.Get())
 	{
 		FVector2D WidgetPosition = FVector2D::ZeroVector;
-		if (UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(
-				PlayerController,
-				Primitive->Bounds.Origin,
-				WidgetPosition,
-				true))
+		if (UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(PlayerController, Primitive->Bounds.Origin,
+		                                                               WidgetPosition, true))
 		{
 			Slate = WidgetPosition + ChipWorldOffsetSlate;
 			bHaveSlate = true;
@@ -141,7 +136,9 @@ void UDIVEValueReadoutWidget::UpdateChipPosition()
 		float MouseY = 0.f;
 		if (PlayerController->GetMousePosition(MouseX, MouseY))
 		{
-			Slate = FVector2D(MouseX, MouseY) / ViewportScaleSafe(this) + ChipCursorOffsetSlate;
+			Slate = (FVector2D(MouseX, MouseY) - DIVEPlayerViewport::Get(PlayerController).Origin) /
+			            ViewportScaleSafe(this) +
+			        ChipCursorOffsetSlate;
 			bHaveSlate = true;
 		}
 	}
@@ -159,8 +156,10 @@ void UDIVEValueReadoutWidget::SetChipSlatePosition(FVector2D SlatePosition)
 		return;
 	}
 
-	const FVector2D ViewportSlate = UWidgetLayoutLibrary::GetViewportSize(this) / ViewportScaleSafe(this);
-	SlatePosition.X = FMath::Clamp(SlatePosition.X, ChipMarginSlate, FMath::Max(ChipMarginSlate, ViewportSlate.X - ChipMarginSlate));
-	SlatePosition.Y = FMath::Clamp(SlatePosition.Y, ChipMarginSlate, FMath::Max(ChipMarginSlate, ViewportSlate.Y - ChipMarginSlate));
+	const FVector2D ViewportSlate = DIVEPlayerViewport::Get(GetOwningPlayer()).Size / ViewportScaleSafe(this);
+	SlatePosition.X =
+	    FMath::Clamp(SlatePosition.X, ChipMarginSlate, FMath::Max(ChipMarginSlate, ViewportSlate.X - ChipMarginSlate));
+	SlatePosition.Y =
+	    FMath::Clamp(SlatePosition.Y, ChipMarginSlate, FMath::Max(ChipMarginSlate, ViewportSlate.Y - ChipMarginSlate));
 	ChipSlot->SetPosition(SlatePosition);
 }

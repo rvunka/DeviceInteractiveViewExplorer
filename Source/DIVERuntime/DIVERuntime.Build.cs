@@ -8,21 +8,22 @@ public class DIVERuntime : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
+		// UMG supplies the managed, pooled ListView entries; no dev/editor dependency.
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
 			"Core",
 			"CoreUObject",
 			"Engine",
 			"UMG",
-			"DIVECore",
-			"SharedPluginUtils"
+			"DIVECore"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 			"Slate",
 			"SlateCore",
-			"InputCore"
+			"InputCore",
+			"SharedPluginUtils"
 		});
 
 		if (Target.bBuildEditor)

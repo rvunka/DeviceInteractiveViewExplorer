@@ -4,28 +4,24 @@
 
 #include "CoreMinimal.h"
 
-class UDIVESessionSubsystem;
+class UDIVEMonitorSession;
 struct FDIVEFocusTarget;
 struct FHitResult;
 
 struct FDIVESessionPickOps
 {
-	static bool ResolvePickAtScreenPositionWithHit(
-		const UDIVESessionSubsystem& Session,
-		const FVector2D& ScreenPosition,
-		class APlayerController* PlayerController,
-		FDIVEFocusTarget& OutPickTarget,
-		FHitResult& OutHit);
+	static bool ResolvePickAtScreenPositionWithHit(const UDIVEMonitorSession &Session, const FVector2D &ScreenPosition,
+	                                               class APlayerController *PlayerController,
+	                                               FDIVEFocusTarget &OutPickTarget, FHitResult &OutHit);
 
-	static bool ExecutePrimaryActionAtScreenPosition(
-		UDIVESessionSubsystem& Session,
-		const FVector2D& ScreenPosition,
-		class APlayerController* PlayerController);
+	static bool ExecutePrimaryActionAtScreenPosition(UDIVEMonitorSession &Session, const FVector2D &ScreenPosition,
+	                                                 class APlayerController *PlayerController);
 
-	static void UpdatePickHover(
-		UDIVESessionSubsystem& Session,
-		const FVector2D& ScreenPosition,
-		class APlayerController* PlayerController);
+	static void UpdatePickHover(UDIVEMonitorSession &Session, const FVector2D &ScreenPosition,
+	                            class APlayerController *PlayerController);
 
-	static void ClearPickHover(UDIVESessionSubsystem& Session);
+	static void ClearPickHover(UDIVEMonitorSession &Session);
+
+  private:
+	static void ClearHoverOverlay(UDIVEMonitorSession &Session);
 };

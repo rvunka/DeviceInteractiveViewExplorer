@@ -1,180 +1,77 @@
-// Copyright (c) 2026. All Rights Reserved.
-
 #include "DIVEDeviceScan.h"
-
-#include "DIVEActionBinding.h"
-#include "DIVEActionBindingValidation.h"
+#include "DIVEAuthoringAnalysis.h"
 #include "DIVEAnchorComponent.h"
 #include "DIVEHierarchy.h"
 #include "DIVEInspectableComponent.h"
+#include "DIVEDeviceAction.h"
+#include "DIVEPlayerComponent.h"
+#include "DIVEMonitorSession.h"
+#include "GameFramework/Actor.h"
 #include "Misc/DataValidation.h"
-
-namespace
-{
-void AddMessage(FDIVEDeviceScanReport& Report, const FString& Severity, const FString& Text)
-{
-	Report.Messages.Add({Severity, Text});
-}
-
-void AddInfo(FDIVEDeviceScanReport& Report, const FString& Text)
-{
-	AddMessage(Report, TEXT("Info"), Text);
-}
-
-void AddWarning(FDIVEDeviceScanReport& Report, const FString& Text)
-{
-	AddMessage(Report, TEXT("Warning"), Text);
-}
-
-void AddError(FDIVEDeviceScanReport& Report, const FString& Text)
-{
-	AddMessage(Report, TEXT("Error"), Text);
-}
-}
-
 FString FDIVEDeviceScanReport::ToLogString() const
 {
-	FString Output = FString::Printf(TEXT("DIVE Scan: %s (%d anchors)\n"), *DeviceName, AnchorCount);
-	for (const FDIVEDeviceScanMessage& Message : Messages)
-	{
+	FString Output = FString::Printf(TEXT("DIVE Preview/Scan: %s (%d anchors)\n"), *DeviceName, AnchorCount);
+	for (const auto &Message : Messages)
 		Output += FString::Printf(TEXT("  [%s] %s\n"), *Message.Severity, *Message.Text);
-	}
-
 	return Output;
 }
-
-FDIVEDeviceScanReport DIVEDeviceScan::ScanActor(AActor* DeviceActor)
+FDIVEDeviceScanReport DIVEDeviceScan::ScanActor(AActor *Actor)
 {
 	FDIVEDeviceScanReport Report;
-	if (!DeviceActor)
+	auto *Device = Actor ? Actor->FindComponentByClass<UDIVEInspectableComponent>() : nullptr;
+	TArray<UDIVEPlayerComponent *> Players;
+	if (Actor)
+		Actor->GetComponents(Players);
+	if (!Device && Players.IsEmpty())
 	{
-		AddError(Report, TEXT("No actor selected."));
+		Report.Messages.Add({TEXT("Error"), TEXT("InvalidHost: select an actor with DIVEInspectable or DIVEPlayer")});
 		return Report;
 	}
-
-	Report.DeviceName = DeviceActor->GetName();
-
-	UDIVEInspectableComponent* Inspectable = DeviceActor->FindComponentByClass<UDIVEInspectableComponent>();
-	if (!Inspectable)
-	{
-		AddError(Report, TEXT("Missing UDIVEInspectableComponent."));
-		return Report;
-	}
-
-	Inspectable->BuildSemanticRegistry();
-
-	TArray<UDIVEAnchorComponent*> Anchors;
-	DIVE::CollectDeviceComponents<UDIVEAnchorComponent>(DeviceActor, Anchors);
+	Report.DeviceName = Actor->GetPathName();
+	TArray<UDIVEAnchorComponent *> Anchors;
+	DIVE::CollectDeviceComponents(Actor, Anchors);
 	Report.AnchorCount = Anchors.Num();
-
-	TMap<FName, UDIVEAnchorComponent*> PartIdOwners;
-	for (UDIVEAnchorComponent* Anchor : Anchors)
+	FDataValidationContext Context;
+	for (const auto *Player : Players)
+		Player->IsDataValid(Context);
+	const auto Sessions = UDIVEMonitorSession::ForDevice(Device);
+	const auto Host = Sessions.Num() == 1 ? Sessions[0]->GetActionHost(Device) : FDIVEActionHostHandle();
+	const auto Analysis = Device ? FDIVEAuthoringAnalysis::Analyze(Device, Context, Host) : FDIVEAuthoringAnalysis();
+	if (!Host.IsSet())
+		Report.Messages.Add(
+		    {TEXT("Info"),
+		     TEXT(
+		         "No unique active monitor host: runtime availability is InvalidHost. Open inspection in PIE to preview effective primary/conditions with its real capabilities.")});
+	for (const auto &Issue : Context.GetIssues())
 	{
-		if (!Anchor)
-		{
-			continue;
-		}
-
-		const FName ResolvedPartId = Anchor->GetResolvedPartId();
-		if (ResolvedPartId.IsNone())
-		{
-			AddError(Report, FString::Printf(TEXT("Anchor '%s' resolves to an empty PartId."), *GetNameSafe(Anchor)));
-			continue;
-		}
-
-		if (UDIVEAnchorComponent** Existing = PartIdOwners.Find(ResolvedPartId))
-		{
-			AddError(Report, FString::Printf(
-				TEXT("Duplicate PartId '%s' on anchors '%s' and '%s'."),
-				*ResolvedPartId.ToString(),
-				*GetNameSafe(*Existing),
-				*GetNameSafe(Anchor)));
-		}
-		else
-		{
-			PartIdOwners.Add(ResolvedPartId, Anchor);
-		}
+		FString Text = Issue.Message.ToString();
+		if (Text.IsEmpty() && Issue.TokenizedMessage.IsValid())
+			Text = Issue.TokenizedMessage->ToText().ToString();
+		Report.Messages.Add({Issue.Severity == EMessageSeverity::Error     ? TEXT("Error")
+		                     : Issue.Severity == EMessageSeverity::Warning ? TEXT("Warning")
+		                                                                   : TEXT("Info"),
+		                     Text});
 	}
-
-	if (!Inspectable->HasPickHoverOverlay())
+	for (const auto &Row : Analysis.Rows)
 	{
-		AddWarning(Report, TEXT("No hover overlay material (Default Pick Hover Overlay Material or Pick Hover Overlay By Component). Hover highlight is a no-op."));
+		Report.Messages.Add(
+		    {TEXT("Preview"),
+		     FString::Printf(
+		         TEXT(
+		             "Binding=%s Pick=%s Action=%s PrimaryCandidate=%s Driven=%s Root=%s Payload=[%s] Holders=[%s] HeldBy=[%s] Reason=%s"),
+		         *Row.BindingId.ToString(), *GetNameSafe(Row.Pick.Get()), *GetNameSafe(Row.Action.Get()),
+		         Row.bPrimaryCandidate ? TEXT("yes") : TEXT("no"), *GetNameSafe(Row.Driven.Get()),
+		         *GetNameSafe(Row.Root.Get()), *FString::Join(Row.Payload, TEXT(",")),
+		         *FString::Join(Row.Holders, TEXT(",")), *FString::Join(Row.HeldBy, TEXT(",")),
+		         *StaticEnum<EDIVEActionReason>()->GetNameStringByValue(int64(Row.Reason)))});
 	}
-
-	if (!Inspectable->DefaultStartFocusId.IsNone())
-	{
-		FDIVEFocusTarget Resolved;
-		if (!Inspectable->TryResolveStartFocusTarget(Inspectable->DefaultStartFocusId, Resolved))
-		{
-			AddWarning(Report, FString::Printf(
-				TEXT("DefaultStartFocusId '%s' does not match any anchor PartId or pickable mesh."),
-				*Inspectable->DefaultStartFocusId.ToString()));
-		}
-	}
-
-	TArray<FDIVEMenuSection> Sections;
-	Inspectable->GatherAuthoredSections(Sections);
-	TArray<const FDIVEActionBinding*> Bindings;
-	Inspectable->GatherAuthoredBindings(Bindings);
-
-	{
-		FDataValidationContext ValidationCtx;
-		TSet<FName> KnownSectionIds;
-		DIVEActionBindingValidation::ValidateSections(Sections, KnownSectionIds, ValidationCtx);
-		DIVEActionBindingValidation::ValidateBindings(Bindings, KnownSectionIds, ValidationCtx);
-
-		for (const FDataValidationContext::FIssue& Issue : ValidationCtx.GetIssues())
-		{
-			if (Issue.Severity == EMessageSeverity::Error)
-			{
-				AddError(Report, Issue.Message.ToString());
-			}
-			else if (Issue.Severity == EMessageSeverity::Warning)
-			{
-				AddWarning(Report, Issue.Message.ToString());
-			}
-		}
-	}
-
-	{
-		FDataValidationContext AuthoringCtx;
-		Inspectable->AppendDeviceAuthoringValidation(AuthoringCtx);
-		for (const FDataValidationContext::FIssue& Issue : AuthoringCtx.GetIssues())
-		{
-			if (Issue.Severity == EMessageSeverity::Error)
-			{
-				AddError(Report, Issue.Message.ToString());
-			}
-			else if (Issue.Severity == EMessageSeverity::Warning)
-			{
-				AddWarning(Report, Issue.Message.ToString());
-			}
-		}
-	}
-
-	for (const FName& ExcludedKey : Inspectable->PickInteractionExclusions)
-	{
-		if (ExcludedKey.IsNone())
-		{
-			AddWarning(Report, TEXT("PickInteractionExclusions contains an empty key."));
-			continue;
-		}
-
-		FDIVEFocusTarget ResolvedTarget;
-		if (!Inspectable->TryResolveStartFocusTarget(ExcludedKey, ResolvedTarget))
-		{
-			AddWarning(Report, FString::Printf(
-				TEXT("PickInteractionExclusions key '%s' does not match any anchor PartId or pickable mesh component."),
-				*ExcludedKey.ToString()));
-		}
-	}
-
-	AddInfo(Report, FString::Printf(
-		TEXT("Actions: catalog=%s componentBindings=%d authoredBindings=%d sections=%d"),
-		Inspectable->ActionCatalog ? *GetNameSafe(Inspectable->ActionCatalog) : TEXT("<none>"),
-		Inspectable->Bindings.Num(),
-		Bindings.Num(),
-		Sections.Num()));
-
+	for (const auto &Row : Analysis.Rows)
+		Report.Messages.Add(
+		    {TEXT("Availability"),
+		     FString::Printf(TEXT("Binding=%s Action=%s EffectivePrimary=%s Enabled=%s Reason=%s"),
+		                     *Row.BindingId.ToString(), *GetNameSafe(Row.Action.Get()),
+		                     Row.bEffectivePrimary ? TEXT("yes") : TEXT("no"),
+		                     Row.Availability.bEnabled ? TEXT("yes") : TEXT("no"),
+		                     *StaticEnum<EDIVEActionReason>()->GetNameStringByValue(int64(Row.Availability.Reason)))});
 	return Report;
 }

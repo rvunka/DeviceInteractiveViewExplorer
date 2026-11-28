@@ -11,7 +11,9 @@ UENUM(BlueprintType)
 enum class EDIVESessionState : uint8
 {
 	Inactive,
-	Active
+	Active,
+	Starting,
+	Ending
 };
 
 UENUM(BlueprintType)
@@ -61,15 +63,15 @@ struct DIVECORE_API FDIVEFocusTarget
 
 	bool IsValidFocus() const;
 
-	bool Equals(const FDIVEFocusTarget& Other) const;
+	bool Equals(const FDIVEFocusTarget &Other) const;
 
-	FVector GetPivotLocation(const AActor* DeviceHost) const;
+	FVector GetPivotLocation(const AActor *DeviceHost) const;
 
 	static FDIVEFocusTarget MakeDeviceRoot();
 
-	static FDIVEFocusTarget FromPrimitive(UPrimitiveComponent* InPrimitive, FName InSemanticPartId = NAME_None);
+	static FDIVEFocusTarget FromPrimitive(UPrimitiveComponent *InPrimitive, FName InSemanticPartId = NAME_None);
 
-	static FDIVEFocusTarget FromAnchor(USceneComponent* InAnchor, FName InSemanticPartId);
+	static FDIVEFocusTarget FromAnchor(USceneComponent *InAnchor, FName InSemanticPartId);
 };
 
 /** Authored and resolved orbit/zoom/focus camera parameters (Inspectable or Device Definition). */
@@ -84,14 +86,13 @@ struct DIVECORE_API FDIVECameraSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera", meta = (ClampMin = "0.01"))
 	float ZoomSensitivity = 40.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera", meta = (
-		ToolTip = "Scale zoom step with orbit distance (finer near, coarser far)."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera",
+	          meta = (ToolTip = "Scale zoom step with orbit distance (finer near, coarser far)."))
 	bool bScaleZoomWithOrbitDistance = true;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera", meta = (
-		ClampMin = "1.0",
-		EditCondition = "bScaleZoomWithOrbitDistance",
-		ToolTip = "Orbit distance (cm) where Zoom Sensitivity maps 1:1."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera",
+	          meta = (ClampMin = "1.0", EditCondition = "bScaleZoomWithOrbitDistance",
+	                  ToolTip = "Orbit distance (cm) where Zoom Sensitivity maps 1:1."))
 	float ZoomDistanceReferenceCm = DIVE::kDefaultZoomDistanceReference;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera", meta = (ClampMin = "1.0"))
@@ -100,14 +101,12 @@ struct DIVECORE_API FDIVECameraSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera", meta = (ClampMin = "1.0"))
 	float MaxOrbitDistanceCm = DIVE::kDefaultMaxOrbitDistance;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera", meta = (
-		ClampMin = "1.0",
-		ToolTip = "Focus orbit distance ≈ SphereRadius × this."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera",
+	          meta = (ClampMin = "1.0", ToolTip = "Focus orbit distance ≈ SphereRadius × this."))
 	float FocusOrbitFitMultiplier = DIVE::kDefaultFocusOrbitFitMultiplier;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera", meta = (
-		ClampMin = "0.0",
-		ToolTip = "Near zoom floor ≈ SphereRadius × this while focused."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera",
+	          meta = (ClampMin = "0.0", ToolTip = "Near zoom floor ≈ SphereRadius × this while focused."))
 	float FocusNearPaddingFactor = DIVE::kDefaultFocusNearPaddingFactor;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|Camera", meta = (ClampMin = "1.0"))
@@ -139,12 +138,9 @@ struct DIVECORE_API FDIVEPartTree
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE")
 	TArray<FDIVEPartNode> Nodes;
 
-	const FDIVEPartNode* FindNode(FName PartId) const
+	const FDIVEPartNode *FindNode(FName PartId) const
 	{
-		return Nodes.FindByPredicate([PartId](const FDIVEPartNode& Node)
-		{
-			return Node.PartId == PartId;
-		});
+		return Nodes.FindByPredicate([PartId](const FDIVEPartNode &Node) { return Node.PartId == PartId; });
 	}
 };
 

@@ -1,31 +1,40 @@
 // Copyright (c) 2026. All Rights Reserved.
 
 #include "Actions/DIVEBuiltInActions.h"
+#include "DIVEControlProfile.h"
 
 #include "Components/PrimitiveComponent.h"
+#include "DIVEDisassembly.h"
 #include "DIVEDriveMapping.h"
-#include "DIVESessionSubsystem.h"
+#include "DIVEHierarchy.h"
+#include "DIVEInspectableComponent.h"
+#include "DIVEMonitorSession.h"
 #include "Engine/EngineTypes.h"
 #include "Engine/World.h"
 
-namespace
+static bool IsPartSeated(const UPrimitiveComponent *Primitive, AActor *Host)
 {
-UDIVESessionSubsystem* ResolveSessionSubsystem(const UObject* WorldContext, const FDIVEActionContext& Context)
-{
-	// Device host first: catalog templates have no world; Inspectable copies walk Outer.
-	const AActor* Host = Context.DeviceHost.Get();
-	UWorld* World = Host ? Host->GetWorld() : nullptr;
-	if (!World)
-	{
-		World = WorldContext ? WorldContext->GetWorld() : nullptr;
-	}
-	return World ? World->GetSubsystem<UDIVESessionSubsystem>() : nullptr;
+	if (Host)
+		if (const auto *Device = Host->FindComponentByClass<UDIVEInspectableComponent>())
+			if (const auto *State = Device->FindRuntimeState())
+				if (State->IsDeviceRegistered())
+					return State->IsPartSeated(Primitive);
+	return DIVE::IsPrimitiveSeatedOnDevice(Primitive, Host);
 }
 
-void ApplyDomainReadout(FDIVEInteractionValue& Value, const float DomainMin, const float DomainMax, const FText& Suffix)
+namespace
+{
+UDIVEMonitorSession *ResolveSessionSubsystem(const UObject *WorldContext, const FDIVEActionContext &Context)
+{
+	return Cast<UDIVEMonitorSession>(Context.HostOwner.Get());
+}
+
+void ApplyDomainReadout(FDIVEInteractionValue &Value, const float DomainMin, const float DomainMax, const FText &Suffix)
 {
 	Value.Absolute = FMath::Lerp(DomainMin, DomainMax, Value.Normalized);
-	Value.AbsoluteMax = FMath::Abs(DomainMax - DomainMin);
+	Value.bHasDomainRange = true;
+	Value.AbsoluteMin = DomainMin;
+	Value.AbsoluteMax = DomainMax;
 	Value.DisplaySuffix = Suffix;
 	Value.Unit = EDIVEInteractionValueUnit::None;
 }
@@ -39,7 +48,8 @@ float ClampToLimits(const float Value, const bool bLimit, const float BoundA, co
 	return FMath::Clamp(Value, FMath::Min(BoundA, BoundB), FMath::Max(BoundA, BoundB));
 }
 
-float IntegrateAgainstLimits(const float Accumulated, const float Delta, const bool bLimit, const float BoundA, const float BoundB)
+float IntegrateAgainstLimits(const float Accumulated, const float Delta, const bool bLimit, const float BoundA,
+                             const float BoundB)
 {
 	return ClampToLimits(Accumulated + Delta, bLimit, BoundA, BoundB);
 }
@@ -47,11 +57,13 @@ float IntegrateAgainstLimits(const float Accumulated, const float Delta, const b
 
 UDIVEFocusAction::UDIVEFocusAction()
 {
+	RequiredCapabilities = int32(EDIVEHostCapability::Focus);
+	bRequiresTargetClaim = false;
 	DisplayName = NSLOCTEXT("DIVE", "ContextMenuFocus", "Focus");
 	Presentation = EDIVEActionPresentation::Session;
 }
 
-bool UDIVEFocusAction::CanExecute_Implementation(const FDIVEActionContext& Context) const
+bool UDIVEFocusAction::CanExecute_Implementation(const FDIVEActionContext &Context) const
 {
 	if (!Super::CanExecute_Implementation(Context))
 	{
@@ -61,9 +73,9 @@ bool UDIVEFocusAction::CanExecute_Implementation(const FDIVEActionContext& Conte
 	return Context.PickTarget.Kind == EDIVEFocusKind::Primitive && Context.PickTarget.IsValidFocus();
 }
 
-bool UDIVEFocusAction::Execute_Implementation(const FDIVEActionContext& Context)
+bool UDIVEFocusAction::Execute_Implementation(const FDIVEActionContext &Context)
 {
-	UDIVESessionSubsystem* Subsystem = ResolveSessionSubsystem(this, Context);
+	UDIVEMonitorSession *Subsystem = ResolveSessionSubsystem(this, Context);
 	if (!Subsystem || !CanExecute(Context))
 	{
 		return false;
@@ -74,37 +86,37 @@ bool UDIVEFocusAction::Execute_Implementation(const FDIVEActionContext& Context)
 
 UDIVEIsolateAction::UDIVEIsolateAction()
 {
+	RequiredCapabilities = int32(EDIVEHostCapability::Isolate);
+	bRequiresTargetClaim = false;
 	DisplayName = NSLOCTEXT("DIVE", "ContextMenuIsolate", "Isolate");
 	Presentation = EDIVEActionPresentation::Session;
 }
 
-bool UDIVEIsolateAction::CanExecute_Implementation(const FDIVEActionContext& Context) const
+bool UDIVEIsolateAction::CanExecute_Implementation(const FDIVEActionContext &Context) const
 {
 	if (!Super::CanExecute_Implementation(Context))
 	{
 		return false;
 	}
 
-	UDIVESessionSubsystem* Subsystem = ResolveSessionSubsystem(this, Context);
-	return Subsystem
-		&& Subsystem->IsSessionActive()
-		&& Context.PickTarget.Kind == EDIVEFocusKind::Primitive
-		&& Context.PickTarget.IsValidFocus();
+	UDIVEMonitorSession *Subsystem = ResolveSessionSubsystem(this, Context);
+	return Subsystem && Subsystem->IsSessionActive() && Context.PickTarget.Kind == EDIVEFocusKind::Primitive &&
+	       Context.PickTarget.IsValidFocus();
 }
 
-FDIVEActionDisplayState UDIVEIsolateAction::GetDisplayState_Implementation(const FDIVEActionContext& Context) const
+FDIVEActionDisplayState UDIVEIsolateAction::GetDisplayState_Implementation(const FDIVEActionContext &Context) const
 {
 	FDIVEActionDisplayState State = Super::GetDisplayState_Implementation(Context);
-	if (const UDIVESessionSubsystem* Subsystem = ResolveSessionSubsystem(this, Context))
+	if (const UDIVEMonitorSession *Subsystem = ResolveSessionSubsystem(this, Context))
 	{
 		State.bChecked = Subsystem->IsIsolationActiveForTarget(Context.PickTarget);
 	}
 	return State;
 }
 
-bool UDIVEIsolateAction::Execute_Implementation(const FDIVEActionContext& Context)
+bool UDIVEIsolateAction::Execute_Implementation(const FDIVEActionContext &Context)
 {
-	UDIVESessionSubsystem* Subsystem = ResolveSessionSubsystem(this, Context);
+	UDIVEMonitorSession *Subsystem = ResolveSessionSubsystem(this, Context);
 	if (!Subsystem || !CanExecute(Context))
 	{
 		return false;
@@ -115,73 +127,46 @@ bool UDIVEIsolateAction::Execute_Implementation(const FDIVEActionContext& Contex
 
 UDIVESimulatePhysicsAction::UDIVESimulatePhysicsAction()
 {
+	RequiredCapabilities = int32(EDIVEHostCapability::Mutate) | int32(EDIVEHostCapability::Admin);
 	DisplayName = NSLOCTEXT("DIVE", "ContextMenuSimulatePhysics", "Simulate Physics");
 }
 
-bool UDIVESimulatePhysicsAction::CanExecute_Implementation(const FDIVEActionContext& Context) const
+bool UDIVESimulatePhysicsAction::CanExecute_Implementation(const FDIVEActionContext &) const
 {
-	if (!Super::CanExecute_Implementation(Context))
-	{
-		return false;
-	}
-
-	return UDIVESessionSubsystem::AreAdminContextMenuEntriesAllowed()
-		&& Context.PickTarget.Kind == EDIVEFocusKind::Primitive
-		&& Context.Target != nullptr;
+	return false;
 }
-
-FDIVEActionDisplayState UDIVESimulatePhysicsAction::GetDisplayState_Implementation(const FDIVEActionContext& Context) const
+FDIVEActionDisplayState UDIVESimulatePhysicsAction::GetDisplayState_Implementation(const FDIVEActionContext &) const
 {
-	FDIVEActionDisplayState State = Super::GetDisplayState_Implementation(Context);
-	State.bVisible = UDIVESessionSubsystem::AreAdminContextMenuEntriesAllowed();
-	State.bChecked = Context.Target && Context.Target->IsSimulatingPhysics();
+	FDIVEActionDisplayState State;
+	State.bVisible = false;
+	State.bEnabled = false;
 	return State;
 }
-
-bool UDIVESimulatePhysicsAction::Execute_Implementation(const FDIVEActionContext& Context)
+bool UDIVESimulatePhysicsAction::Execute_Implementation(const FDIVEActionContext &)
 {
-	UDIVESessionSubsystem* Subsystem = ResolveSessionSubsystem(this, Context);
-	if (!Subsystem || !CanExecute(Context))
-	{
-		return false;
-	}
-
-	return Subsystem->ToggleMeshPhysicsForTarget(Context.PickTarget);
+	return false;
 }
 
 UDIVEDeleteMeshAction::UDIVEDeleteMeshAction()
 {
+	RequiredCapabilities = int32(EDIVEHostCapability::Mutate) | int32(EDIVEHostCapability::Admin);
 	DisplayName = NSLOCTEXT("DIVE", "ContextMenuDeleteMesh", "Delete Mesh");
 }
 
-bool UDIVEDeleteMeshAction::CanExecute_Implementation(const FDIVEActionContext& Context) const
+bool UDIVEDeleteMeshAction::CanExecute_Implementation(const FDIVEActionContext &) const
 {
-	if (!Super::CanExecute_Implementation(Context))
-	{
-		return false;
-	}
-
-	return UDIVESessionSubsystem::AreAdminContextMenuEntriesAllowed()
-		&& Context.PickTarget.Kind == EDIVEFocusKind::Primitive
-		&& Context.Target != nullptr;
+	return false;
 }
-
-FDIVEActionDisplayState UDIVEDeleteMeshAction::GetDisplayState_Implementation(const FDIVEActionContext& Context) const
+FDIVEActionDisplayState UDIVEDeleteMeshAction::GetDisplayState_Implementation(const FDIVEActionContext &) const
 {
-	FDIVEActionDisplayState State = Super::GetDisplayState_Implementation(Context);
-	State.bVisible = UDIVESessionSubsystem::AreAdminContextMenuEntriesAllowed();
+	FDIVEActionDisplayState State;
+	State.bVisible = false;
+	State.bEnabled = false;
 	return State;
 }
-
-bool UDIVEDeleteMeshAction::Execute_Implementation(const FDIVEActionContext& Context)
+bool UDIVEDeleteMeshAction::Execute_Implementation(const FDIVEActionContext &)
 {
-	UDIVESessionSubsystem* Subsystem = ResolveSessionSubsystem(this, Context);
-	if (!Subsystem || !CanExecute(Context))
-	{
-		return false;
-	}
-
-	return Subsystem->DeleteMeshForTarget(Context.PickTarget);
+	return false;
 }
 
 UDIVENotifyAction::UDIVENotifyAction()
@@ -189,7 +174,7 @@ UDIVENotifyAction::UDIVENotifyAction()
 	DisplayName = NSLOCTEXT("DIVE", "ContextMenuNotify", "Notify");
 }
 
-bool UDIVENotifyAction::Execute_Implementation(const FDIVEActionContext& Context)
+bool UDIVENotifyAction::Execute_Implementation(const FDIVEActionContext &Context)
 {
 	if (!CanExecute(Context))
 	{
@@ -199,12 +184,289 @@ bool UDIVENotifyAction::Execute_Implementation(const FDIVEActionContext& Context
 	return true;
 }
 
+bool UDIVEPartsUnblockedCondition::Evaluate_Implementation(const FDIVEActionContext &Context) const
+{
+	if (Holders.IsEmpty())
+	{
+		return true;
+	}
+
+	const UDIVEInspectableComponent *Inspectable = Cast<UDIVEInspectableComponent>(Context.SourceComponent);
+	AActor *DeviceHost = Context.DeviceHost.Get();
+	if (!Inspectable || !DeviceHost)
+	{
+		return false;
+	}
+
+	TArray<UPrimitiveComponent *> Matches;
+	Inspectable->CollectPrimitivesMatchingQueryUnfiltered(Holders, Matches);
+	for (const UPrimitiveComponent *Primitive : Matches)
+	{
+		if (IsPartSeated(Primitive, DeviceHost))
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+UDIVEDemountPartAction::UDIVEDemountPartAction()
+{
+	DisplayName = NSLOCTEXT("DIVE", "DemountPart", "Снять");
+}
+
+bool UDIVEDemountPartAction::CanExecute_Implementation(const FDIVEActionContext &Context) const
+{
+	if (!Super::CanExecute_Implementation(Context))
+	{
+		return false;
+	}
+
+	const UDIVEInspectableComponent *Inspectable = Cast<UDIVEInspectableComponent>(Context.SourceComponent);
+	UPrimitiveComponent *Pick = Context.Target.Get();
+	if (!Inspectable || !Pick)
+	{
+		return false;
+	}
+
+	UPrimitiveComponent *Root = DIVEDisassembly::ResolveDemountRoot(Inspectable, this, Pick);
+	return Root && IsPartSeated(Root, Context.DeviceHost.Get());
+}
+
+FDIVEActionDisplayState UDIVEDemountPartAction::GetDisplayState_Implementation(const FDIVEActionContext &Context) const
+{
+	// Default GetDisplayState hides the row when Condition is false — Blocked covers must stay visible.
+	// Hide entirely once Demounted so Install takes the menu slot.
+	FDIVEActionDisplayState State;
+	State.DisplayName = GetResolvedDisplayName();
+	State.bChecked = false;
+
+	const UDIVEInspectableComponent *Inspectable = Cast<UDIVEInspectableComponent>(Context.SourceComponent);
+	UPrimitiveComponent *Pick = Context.Target.Get();
+	UPrimitiveComponent *Root =
+	    (Inspectable && Pick) ? DIVEDisassembly::ResolveDemountRoot(Inspectable, this, Pick) : nullptr;
+	const bool bSeated = Root && IsPartSeated(Root, Context.DeviceHost.Get());
+	State.bVisible = bSeated;
+	State.bEnabled = CanExecute(Context);
+
+	if (bSeated && !State.bEnabled && Inspectable)
+	{
+		if (const UDIVEPartsUnblockedCondition *Unblocked = Cast<UDIVEPartsUnblockedCondition>(Condition))
+		{
+			TArray<UPrimitiveComponent *> Holders;
+			Inspectable->CollectPrimitivesMatchingQueryUnfiltered(Unblocked->Holders, Holders);
+			TArray<FString> SeatedNames;
+			constexpr int32 MaxHolderNames = 3;
+			for (UPrimitiveComponent *Holder : Holders)
+			{
+				if (Holder && IsPartSeated(Holder, Context.DeviceHost.Get()))
+				{
+					SeatedNames.Add(Holder->GetFName().ToString());
+					if (SeatedNames.Num() >= MaxHolderNames)
+					{
+						break;
+					}
+				}
+			}
+			if (SeatedNames.Num() > 0)
+			{
+				State.DisplayName =
+				    FText::Format(NSLOCTEXT("DIVE", "DemountBlockedWithHolders", "{0}  [{1}]"),
+				                  GetResolvedDisplayName(), FText::FromString(FString::Join(SeatedNames, TEXT(", "))));
+			}
+		}
+	}
+
+	return State;
+}
+
+bool UDIVEDemountPartAction::Execute_Implementation(const FDIVEActionContext &Context)
+{
+	if (!CanExecute(Context))
+	{
+		return false;
+	}
+
+	UDIVEInspectableComponent *Inspectable = Cast<UDIVEInspectableComponent>(Context.SourceComponent);
+	UPrimitiveComponent *Pick = Context.Target.Get();
+	if (!Inspectable || !Pick)
+	{
+		return false;
+	}
+
+	UPrimitiveComponent *Root = DIVEDisassembly::ResolveDemountRoot(Inspectable, this, Pick);
+	if (!Root)
+	{
+		return false;
+	}
+
+	TArray<UPrimitiveComponent *> Aggregate;
+	DIVEDisassembly::BuildDemountAggregate(Inspectable, this, Root, Aggregate);
+	if (Aggregate.IsEmpty())
+	{
+		return false;
+	}
+
+	// Ensure root is first so Kinematic offset applies with the aggregate.
+	Aggregate.Remove(Root);
+	Aggregate.Insert(Root, 0);
+
+	const FDIVEActionBinding *Binding = DIVEDisassembly::FindOwningBinding(Inspectable, this);
+	FDIVEPartInstallation *Record = Inspectable->GetRuntimeState()->CaptureInstallation(
+	    Root, Binding ? Binding->BindingId : Context.BindingId, Aggregate);
+	if (!Record)
+		return false;
+	Record->bDemounted = true;
+	Inspectable->GetRuntimeState()->NotifyStateChanged();
+	DIVEDisassembly::ApplyDisposition(Aggregate, Disposition, KinematicOffset);
+	return true;
+}
+
+namespace
+{
+struct FInstallRestSource
+{
+	const FDIVEPartInstallation *Record = nullptr;
+	UPrimitiveComponent *Root = nullptr;
+};
+
+FInstallRestSource ResolveInstallRestSource(const UDIVEInspectableComponent *Inspectable,
+                                            const UDIVEInstallPartAction *InstallAction, UPrimitiveComponent *Pick)
+{
+	FInstallRestSource Source;
+	if (!Inspectable || !InstallAction || !Pick)
+		return Source;
+	const FDIVEActionBinding *Binding = DIVEDisassembly::FindOwningBinding(Inspectable, InstallAction);
+	if (!Binding)
+		return Source;
+	TArray<UPrimitiveComponent *> Matches;
+	Inspectable->CollectPrimitivesMatchingQueryUnfiltered(Binding->Targets, Matches);
+	if (!Matches.Contains(Pick))
+		return Source;
+	const UDIVEDeviceRuntimeState *State = Inspectable->FindRuntimeState();
+	const FDIVEPartInstallation *Record = State ? State->FindInstallation(Pick) : nullptr;
+	if (Record && Record->BindingId == Binding->BindingId && Record->Root.IsValid())
+	{
+		Source.Record = Record;
+		Source.Root = Record->Root.Get();
+	}
+	return Source;
+}
+} // namespace
+
+UDIVEInstallPartAction::UDIVEInstallPartAction()
+{
+	DisplayName = NSLOCTEXT("DIVE", "InstallPart", "Установить");
+}
+
+bool UDIVEInstallPartAction::CanExecute_Implementation(const FDIVEActionContext &Context) const
+{
+	if (!Super::CanExecute_Implementation(Context))
+	{
+		return false;
+	}
+
+	const UDIVEInspectableComponent *Inspectable = Cast<UDIVEInspectableComponent>(Context.SourceComponent);
+	UPrimitiveComponent *Pick = Context.Target.Get();
+	const FInstallRestSource Source = ResolveInstallRestSource(Inspectable, this, Pick);
+	if (!Source.Root || !Source.Record)
+	{
+		return false;
+	}
+
+	if (!Source.Record->bDemounted)
+		return false;
+	for (const auto &Pair : Source.Record->Rest)
+	{
+		if (!Pair.Key.IsValid() || !Pair.Value.FormerParent.IsValid())
+			return false;
+	}
+
+	if (const auto *Topology = Inspectable->FindRuntimeState()->GetTopology())
+	{
+		const auto *Part = Topology->FindPart(Source.Root);
+		if (!Part)
+			return false;
+		for (FGuid HeldId : Part->HeldBy)
+		{
+			const auto &Held = Topology->Parts[Topology->PartById.FindChecked(HeldId)];
+			if (!Inspectable->FindRuntimeState()->IsPartSeated(Held.Root.Get()))
+				return false;
+		}
+		return true;
+	}
+	// Inverse Holders: a fastener cannot be installed before the part it secures.
+	TArray<const FDIVEActionBinding *> Bindings;
+	Inspectable->GatherAuthoredBindings(Bindings);
+	for (const FDIVEActionBinding *Binding : Bindings)
+	{
+		for (const auto &Action : Binding->Actions)
+		{
+			const UDIVEDemountPartAction *Demount = Cast<UDIVEDemountPartAction>(Action.Get());
+			const UDIVEPartsUnblockedCondition *PartsCondition =
+			    Demount ? Cast<UDIVEPartsUnblockedCondition>(Demount->Condition) : nullptr;
+			if (!PartsCondition || PartsCondition->Holders.IsEmpty())
+				continue;
+			TArray<UPrimitiveComponent *> Holders;
+			Inspectable->CollectPrimitivesMatchingQueryUnfiltered(PartsCondition->Holders, Holders);
+			if (!Holders.Contains(Source.Root))
+				continue;
+			TArray<UPrimitiveComponent *> Parts;
+			Inspectable->CollectPrimitivesMatchingQueryUnfiltered(Binding->Targets, Parts);
+			if (Parts.IsEmpty())
+				return false;
+			UPrimitiveComponent *HeldRoot = DIVEDisassembly::ResolveDemountRoot(Inspectable, Demount, Parts[0]);
+			if (!HeldRoot || !IsPartSeated(HeldRoot, Inspectable->GetOwner()))
+				return false;
+			const FDIVEPartInstallation *HeldRecord = Inspectable->FindRuntimeState()->FindInstallation(HeldRoot);
+			if (HeldRecord && HeldRecord->bDemounted)
+				return false;
+		}
+	}
+	return true;
+}
+
+FDIVEActionDisplayState UDIVEInstallPartAction::GetDisplayState_Implementation(const FDIVEActionContext &Context) const
+{
+	FDIVEActionDisplayState State;
+	State.DisplayName = GetResolvedDisplayName();
+	State.bChecked = false;
+
+	const UDIVEInspectableComponent *Inspectable = Cast<UDIVEInspectableComponent>(Context.SourceComponent);
+	UPrimitiveComponent *Pick = Context.Target.Get();
+	const FInstallRestSource Source = ResolveInstallRestSource(Inspectable, this, Pick);
+	const bool bDemounted = Source.Record && Source.Record->bDemounted;
+	State.bVisible = bDemounted;
+	State.bEnabled = CanExecute(Context);
+	return State;
+}
+
+bool UDIVEInstallPartAction::Execute_Implementation(const FDIVEActionContext &Context)
+{
+	if (!CanExecute(Context))
+	{
+		return false;
+	}
+
+	UDIVEInspectableComponent *Inspectable = Cast<UDIVEInspectableComponent>(Context.SourceComponent);
+	UPrimitiveComponent *Pick = Context.Target.Get();
+	FInstallRestSource Source = ResolveInstallRestSource(Inspectable, this, Pick);
+	if (!Source.Record)
+	{
+		return false;
+	}
+
+	return Inspectable->GetRuntimeState()->InstallPart(Source.Root);
+}
+
 UDIVEMomentaryPressAction::UDIVEMomentaryPressAction()
 {
+	ResourceScope = EDIVEActionResourceScope::Control;
 	DisplayName = NSLOCTEXT("DIVE", "MomentaryPress", "Press");
 }
 
-bool UDIVEMomentaryPressAction::BeginInteraction_Implementation(const FDIVEActionContext& Context)
+bool UDIVEMomentaryPressAction::BeginInteraction_Implementation(const FDIVEActionContext &Context)
 {
 	if (!CanExecute(Context))
 	{
@@ -215,7 +477,7 @@ bool UDIVEMomentaryPressAction::BeginInteraction_Implementation(const FDIVEActio
 	return true;
 }
 
-void UDIVEMomentaryPressAction::UpdateInteraction_Implementation(const FDIVEInteractionUpdate& Update)
+void UDIVEMomentaryPressAction::UpdateInteraction_Implementation(const FDIVEInteractionUpdate &Update)
 {
 	(void)Update;
 }
@@ -236,13 +498,16 @@ FVector DriveAxisLocal(const EDIVEDriveAxis Axis)
 {
 	switch (Axis)
 	{
-	case EDIVEDriveAxis::X: return FVector::XAxisVector;
-	case EDIVEDriveAxis::Y: return FVector::YAxisVector;
-	default: return FVector::ZAxisVector;
+	case EDIVEDriveAxis::X:
+		return FVector::XAxisVector;
+	case EDIVEDriveAxis::Y:
+		return FVector::YAxisVector;
+	default:
+		return FVector::ZAxisVector;
 	}
 }
 
-FVector DriveAxisWorld(const UPrimitiveComponent* Target, const EDIVEDriveAxis Axis)
+FVector DriveAxisWorld(const UPrimitiveComponent *Target, const EDIVEDriveAxis Axis)
 {
 	if (!Target)
 	{
@@ -251,67 +516,7 @@ FVector DriveAxisWorld(const UPrimitiveComponent* Target, const EDIVEDriveAxis A
 	return Target->GetComponentTransform().TransformVectorNoScale(DriveAxisLocal(Axis)).GetSafeNormal();
 }
 
-void IsolateDrivenPrimitive(UPrimitiveComponent* Target, uint8& OutSavedCollision, bool& OutSavedAutoWeld, bool& OutHasSaved)
-{
-	if (!Target)
-	{
-		return;
-	}
-
-	OutSavedCollision = static_cast<uint8>(Target->GetCollisionEnabled());
-	OutSavedAutoWeld = Target->BodyInstance.bAutoWeld;
-	OutHasSaved = true;
-
-	Target->BodyInstance.bAutoWeld = false;
-
-	if (Target->Mobility != EComponentMobility::Movable)
-	{
-		Target->SetMobility(EComponentMobility::Movable);
-	}
-
-	if (Target->IsWelded())
-	{
-		Target->UnWeldFromParent();
-	}
-
-	if (Target->BodyInstance.bSimulatePhysics)
-	{
-		Target->SetSimulatePhysics(false);
-	}
-
-	Target->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-
-	for (USceneComponent* Ancestor = Target->GetAttachParent(); Ancestor; Ancestor = Ancestor->GetAttachParent())
-	{
-		if (UPrimitiveComponent* Prim = Cast<UPrimitiveComponent>(Ancestor))
-		{
-			if (Prim->BodyInstance.bSimulatePhysics)
-			{
-				Prim->SetAllPhysicsLinearVelocity(FVector::ZeroVector);
-				Prim->SetAllPhysicsAngularVelocityInRadians(FVector::ZeroVector);
-				Prim->PutRigidBodyToSleep();
-				break;
-			}
-		}
-	}
-}
-
-void RestoreDrivenPrimitiveIsolation(
-	UPrimitiveComponent* Target,
-	const uint8 SavedCollision,
-	const bool bSavedAutoWeld,
-	const bool bHasSaved)
-{
-	if (!Target || !bHasSaved)
-	{
-		return;
-	}
-
-	Target->BodyInstance.bAutoWeld = bSavedAutoWeld;
-	Target->SetCollisionEnabled(static_cast<ECollisionEnabled::Type>(SavedCollision));
-}
-
-void SetDrivenRelativeRotation(UPrimitiveComponent* Target, const FQuat& NewRelativeQuat)
+void SetDrivenRelativeRotation(UPrimitiveComponent *Target, const FQuat &NewRelativeQuat)
 {
 	if (Target)
 	{
@@ -319,7 +524,7 @@ void SetDrivenRelativeRotation(UPrimitiveComponent* Target, const FQuat& NewRela
 	}
 }
 
-void SetDrivenRelativeTransform(UPrimitiveComponent* Target, const FTransform& NewRelative)
+void SetDrivenRelativeTransform(UPrimitiveComponent *Target, const FTransform &NewRelative)
 {
 	if (Target)
 	{
@@ -327,14 +532,14 @@ void SetDrivenRelativeTransform(UPrimitiveComponent* Target, const FTransform& N
 	}
 }
 
-void ResetDrivenRestToCurrent(FDrivenPrimitiveRest& Rest, const UPrimitiveComponent* Target)
+void ResetDrivenRestToCurrent(FDrivenPrimitiveRest &Rest, const UPrimitiveComponent *Target)
 {
 	Rest.RelativeTransform = Target->GetRelativeTransform();
 	Rest.CommittedAngleDegrees = 0.f;
 	Rest.CommittedTurns = 0.f;
 }
 
-float RotationDeltaDegrees(const FQuat& From, const FQuat& To)
+float RotationDeltaDegrees(const FQuat &From, const FQuat &To)
 {
 	FVector DeltaAxis = FVector::ZeroVector;
 	float DeltaRad = 0.f;
@@ -342,7 +547,7 @@ float RotationDeltaDegrees(const FQuat& From, const FQuat& To)
 	return FMath::Abs(FMath::UnwindDegrees(FMath::RadiansToDegrees(DeltaRad)));
 }
 
-bool IsRotationAroundAxis(const FQuat& From, const FQuat& To, const FVector& AxisLocal)
+bool IsRotationAroundAxis(const FQuat &From, const FQuat &To, const FVector &AxisLocal)
 {
 	FVector DeltaAxis = FVector::ZeroVector;
 	float DeltaRad = 0.f;
@@ -355,7 +560,7 @@ bool IsRotationAroundAxis(const FQuat& From, const FQuat& To, const FVector& Axi
 	return FMath::Abs(FVector::DotProduct(DeltaAxis.GetSafeNormal(), AxisLocal.GetSafeNormal())) >= 0.98f;
 }
 
-bool IsOffsetAlongAxis(const FVector& From, const FVector& To, const FVector& AxisInParent)
+bool IsOffsetAlongAxis(const FVector &From, const FVector &To, const FVector &AxisInParent)
 {
 	const FVector Axis = AxisInParent.GetSafeNormal();
 	if (Axis.IsNearlyZero())
@@ -367,7 +572,7 @@ bool IsOffsetAlongAxis(const FVector& From, const FVector& To, const FVector& Ax
 }
 
 // Recapture only when the part left this action's DOF. Full-transform Equals is unsafe at ±180.
-void RecaptureLinearRestIfReoriented(FDrivenPrimitiveRest& Rest, const UPrimitiveComponent* Target)
+void RecaptureLinearRestIfReoriented(FDrivenPrimitiveRest &Rest, const UPrimitiveComponent *Target)
 {
 	if (!Target)
 	{
@@ -379,10 +584,8 @@ void RecaptureLinearRestIfReoriented(FDrivenPrimitiveRest& Rest, const UPrimitiv
 	}
 }
 
-void RecaptureThreadedRestIfOffScrew(
-	FDrivenPrimitiveRest& Rest,
-	const UPrimitiveComponent* Target,
-	const EDIVEDriveAxis Axis)
+void RecaptureThreadedRestIfOffScrew(FDrivenPrimitiveRest &Rest, const UPrimitiveComponent *Target,
+                                     const EDIVEDriveAxis Axis)
 {
 	if (!Target)
 	{
@@ -404,7 +607,7 @@ void RecaptureThreadedRestIfOffScrew(
 	}
 }
 
-float SignedDegreesAroundAxis(const FQuat& From, const FQuat& To, const FVector& AxisUnit)
+float SignedDegreesAroundAxis(const FQuat &From, const FQuat &To, const FVector &AxisUnit)
 {
 	const FVector Axis = AxisUnit.GetSafeNormal();
 	if (Axis.IsNearlyZero())
@@ -445,7 +648,7 @@ float SeedUnwrappedDegrees(const float PrincipalDegrees, const float CommittedDe
 	return PrincipalDegrees;
 }
 
-float SeedTravelAlongAxis(const FTransform& Rest, const FTransform& Current, const FVector& AxisLocal)
+float SeedTravelAlongAxis(const FTransform &Rest, const FTransform &Current, const FVector &AxisLocal)
 {
 	const FVector AxisInParent = Rest.TransformVectorNoScale(AxisLocal).GetSafeNormal();
 	if (AxisInParent.IsNearlyZero())
@@ -457,13 +660,8 @@ float SeedTravelAlongAxis(const FTransform& Rest, const FTransform& Current, con
 
 constexpr float PolarDeadRadiusCm = 1.f;
 
-void ClearPolarGestureState(
-	FVector& FrozenAxisWorld,
-	FVector& AxisOrigin,
-	FVector& PlaneBasisU,
-	FVector& PlaneBasisV,
-	FVector& PreviousPlaneVector,
-	bool& bAwaitingPolarSeed)
+void ClearPolarGestureState(FVector &FrozenAxisWorld, FVector &AxisOrigin, FVector &PlaneBasisU, FVector &PlaneBasisV,
+                            FVector &PreviousPlaneVector, bool &bAwaitingPolarSeed)
 {
 	FrozenAxisWorld = FVector::ZeroVector;
 	AxisOrigin = FVector::ZeroVector;
@@ -473,22 +671,35 @@ void ClearPolarGestureState(
 	bAwaitingPolarSeed = false;
 }
 
-void InitializePolarGestureState(
-	const FDIVEActionContext& Context,
-	UPrimitiveComponent* Target,
-	const EDIVEDriveAxis Axis,
-	FVector& OutFrozenAxisWorld,
-	FVector& OutAxisOrigin,
-	FVector& OutPlaneBasisU,
-	FVector& OutPlaneBasisV,
-	FVector& OutPreviousPlaneVector,
-	bool& bOutAwaitingPolarSeed)
+FTransform GestureFrame(const UPrimitiveComponent *Target)
 {
-	const FVector SeedPoint = Context.PickHit.bBlockingHit
-		? FVector(Context.PickHit.ImpactPoint)
-		: Target->GetComponentLocation();
-	OutFrozenAxisWorld = DriveAxisWorld(Target, Axis);
-	OutAxisOrigin = DIVE::ProjectPointOntoAxis(SeedPoint, Target->GetComponentLocation(), OutFrozenAxisWorld);
+	if (Target && Target->GetAttachParent())
+		return Target->GetAttachParent()->GetSocketTransform(Target->GetAttachSocketName());
+	return FTransform::Identity;
+}
+
+FDIVEInteractionUpdate InGestureFrame(const FDIVEInteractionUpdate &Update, const UPrimitiveComponent *Target)
+{
+	FDIVEInteractionUpdate Local = Update;
+	const FTransform Frame = GestureFrame(Target);
+	Local.ViewLocation = Frame.InverseTransformPosition(Update.ViewLocation);
+	Local.PickRayDir = Frame.InverseTransformVectorNoScale(Update.PickRayDir).GetSafeNormal();
+	Local.ViewRotation = (Frame.GetRotation().Inverse() * Update.ViewRotation.Quaternion()).Rotator();
+	return Local;
+}
+
+void InitializePolarGestureState(const FDIVEActionContext &Context, UPrimitiveComponent *Target,
+                                 const EDIVEDriveAxis Axis, FVector &OutFrozenAxisWorld, FVector &OutAxisOrigin,
+                                 FVector &OutPlaneBasisU, FVector &OutPlaneBasisV, FVector &OutPreviousPlaneVector,
+                                 bool &bOutAwaitingPolarSeed)
+{
+	const FVector SeedPoint =
+	    Context.PickHit.bBlockingHit ? FVector(Context.PickHit.ImpactPoint) : Target->GetComponentLocation();
+	const FTransform Frame = GestureFrame(Target);
+	OutFrozenAxisWorld = Frame.InverseTransformVectorNoScale(DriveAxisWorld(Target, Axis)).GetSafeNormal();
+	OutAxisOrigin =
+	    DIVE::ProjectPointOntoAxis(Frame.InverseTransformPosition(SeedPoint),
+	                               Frame.InverseTransformPosition(Target->GetComponentLocation()), OutFrozenAxisWorld);
 	DIVE::BuildAxisPlaneBasis(OutFrozenAxisWorld, OutPlaneBasisU, OutPlaneBasisV);
 	// Live pointer seeds on the first Update. Using PickHit as previous would jump
 	// when the gesture starts from the context menu (cursor is off the rim).
@@ -496,25 +707,14 @@ void InitializePolarGestureState(
 	bOutAwaitingPolarSeed = true;
 }
 
-float ResolvePolarDeltaDegrees(
-	const FDIVEInteractionUpdate& Update,
-	const FVector& AxisOrigin,
-	const FVector& FrozenAxisWorld,
-	const FVector& PlaneBasisU,
-	const FVector& PlaneBasisV,
-	FVector& InOutPreviousPlaneVector,
-	bool& bInOutAwaitingPolarSeed,
-	const float DegreesPerPixel)
+float ResolvePolarDeltaDegrees(const FDIVEInteractionUpdate &Update, const FVector &AxisOrigin,
+                               const FVector &FrozenAxisWorld, const FVector &PlaneBasisU, const FVector &PlaneBasisV,
+                               FVector &InOutPreviousPlaneVector, bool &bInOutAwaitingPolarSeed,
+                               const float DegreesPerPixel)
 {
-	const FDIVEPointerAxisAngleResult Polar = DIVE::MapPointerToAxisAngle(
-		AxisOrigin,
-		FrozenAxisWorld,
-		PlaneBasisU,
-		PlaneBasisV,
-		Update.ViewLocation,
-		Update.PickRayDir,
-		InOutPreviousPlaneVector,
-		PolarDeadRadiusCm);
+	const FDIVEPointerAxisAngleResult Polar =
+	    DIVE::MapPointerToAxisAngle(AxisOrigin, FrozenAxisWorld, PlaneBasisU, PlaneBasisV, Update.ViewLocation,
+	                                Update.PickRayDir, InOutPreviousPlaneVector, PolarDeadRadiusCm);
 
 	const bool bHaveRimHit = Polar.PlaneVector.SizeSquared() >= FMath::Square(PolarDeadRadiusCm);
 
@@ -540,89 +740,35 @@ float ResolvePolarDeltaDegrees(
 	// Lost a stable rim hit (dead zone, grazing, behind-camera). Drop the latch so the
 	// next valid hit re-seeds instead of applying a jump from the last good angle.
 	InOutPreviousPlaneVector = FVector::ZeroVector;
-	return DIVE::MapScreenDeltaToAxisAngle(
-		Update.ScreenDelta,
-		Update.ViewRotation,
-		FrozenAxisWorld,
-		DegreesPerPixel);
+	return DIVE::MapScreenDeltaToAxisAngle(Update.ScreenDelta, Update.ViewRotation, FrozenAxisWorld, DegreesPerPixel);
 }
 
-}
+} // namespace
 
-void FDrivenRestStore::Compact()
+bool UDIVEPolarDriveAction::CanExecute_Implementation(const FDIVEActionContext &Context) const
 {
-	for (auto It = Rests.CreateIterator(); It; ++It)
-	{
-		if (!It.Key().IsValid())
-		{
-			It.RemoveCurrent();
-		}
-	}
+	return Super::CanExecute_Implementation(Context) && Context.Target != nullptr;
 }
 
-FDrivenPrimitiveRest& FDrivenRestStore::GetOrCapture(const UPrimitiveComponent* Target)
+bool UDIVEPolarDriveAction::BeginInteraction_Implementation(const FDIVEActionContext &Context)
 {
-	Compact();
-	const TWeakObjectPtr<const UPrimitiveComponent> Key(Target);
-	if (FDrivenPrimitiveRest* Found = Rests.Find(Key))
-	{
-		return *Found;
-	}
-
-	FDrivenPrimitiveRest Added;
-	if (Target)
-	{
-		Added.RelativeTransform = Target->GetRelativeTransform();
-	}
-	return Rests.Add(Key, MoveTemp(Added));
-}
-
-FDrivenPrimitiveRest* FDrivenRestStore::Find(const UPrimitiveComponent* Target)
-{
-	if (!Target)
-	{
-		return nullptr;
-	}
-	return Rests.Find(TWeakObjectPtr<const UPrimitiveComponent>(Target));
-}
-
-void FDrivenRestStore::CommitAngle(const UPrimitiveComponent* Target, const float AngleDegrees)
-{
-	if (FDrivenPrimitiveRest* Found = Find(Target))
-	{
-		Found->CommittedAngleDegrees = AngleDegrees;
-	}
-}
-
-void FDrivenRestStore::CommitTurns(const UPrimitiveComponent* Target, const float Turns)
-{
-	if (FDrivenPrimitiveRest* Found = Find(Target))
-	{
-		Found->CommittedTurns = Turns;
-	}
-}
-
-bool UDIVEPolarDriveAction::CanExecute_Implementation(const FDIVEActionContext& Context) const
-{
-	return Super::CanExecute_Implementation(Context)
-		&& Context.Target != nullptr;
-}
-
-bool UDIVEPolarDriveAction::BeginInteraction_Implementation(const FDIVEActionContext& Context)
-{
-	UPrimitiveComponent* Target = Context.Target.Get();
+	UDIVEInspectableComponent *Device = Cast<UDIVEInspectableComponent>(Context.SourceComponent);
+	if (!Device)
+		return false;
+	ActiveDeviceState = Device->GetRuntimeState();
+	UPrimitiveComponent *Target = Context.Target.Get();
 	if (!Target)
 	{
 		return false;
 	}
 
-	RestStore.Compact();
-	IsolateDrivenPrimitive(Target, SavedCollisionEnabled, bSavedAutoWeld, bHasSavedIsolation);
+	ActiveDeviceState->GetDrivenRest().Compact();
+	if (!DIVE::IsKinematicControlProfile(Target, false))
+		return false;
 	ActiveTarget = Target;
 	if (!SeedPolarFromRest(Target))
 	{
-		RestoreDrivenPrimitiveIsolation(Target, SavedCollisionEnabled, bSavedAutoWeld, bHasSavedIsolation);
-		bHasSavedIsolation = false;
+
 		ActiveTarget.Reset();
 		return false;
 	}
@@ -633,37 +779,23 @@ bool UDIVEPolarDriveAction::BeginInteraction_Implementation(const FDIVEActionCon
 		return true;
 	}
 
-	InitializePolarGestureState(
-		Context,
-		Target,
-		Axis,
-		FrozenAxisWorld,
-		AxisOrigin,
-		PlaneBasisU,
-		PlaneBasisV,
-		PreviousPlaneVector,
-		bAwaitingPolarSeed);
+	InitializePolarGestureState(Context, Target, Axis, FrozenAxisWorld, AxisOrigin, PlaneBasisU, PlaneBasisV,
+	                            PreviousPlaneVector, bAwaitingPolarSeed);
 	NotifyPolarValue();
 	return true;
 }
 
-void UDIVEPolarDriveAction::UpdateInteraction_Implementation(const FDIVEInteractionUpdate& Update)
+void UDIVEPolarDriveAction::UpdateInteraction_Implementation(const FDIVEInteractionUpdate &Update)
 {
-	UPrimitiveComponent* Target = ActiveTarget.Get();
+	UPrimitiveComponent *Target = ActiveTarget.Get();
 	if (!Target || !IsInteractionActive() || ShouldStopPolarUpdates())
 	{
 		return;
 	}
 
-	const float DeltaDeg = ResolvePolarDeltaDegrees(
-		Update,
-		AxisOrigin,
-		FrozenAxisWorld,
-		PlaneBasisU,
-		PlaneBasisV,
-		PreviousPlaneVector,
-		bAwaitingPolarSeed,
-		DegreesPerPixel);
+	const float DeltaDeg =
+	    ResolvePolarDeltaDegrees(InGestureFrame(Update, Target), AxisOrigin, FrozenAxisWorld, PlaneBasisU, PlaneBasisV,
+	                             PreviousPlaneVector, bAwaitingPolarSeed, DegreesPerPixel);
 	if (FMath::IsNearlyZero(DeltaDeg))
 	{
 		return;
@@ -678,7 +810,7 @@ void UDIVEPolarDriveAction::UpdateInteraction_Implementation(const FDIVEInteract
 
 void UDIVEPolarDriveAction::EndInteraction_Implementation(const bool bCommit)
 {
-	if (UPrimitiveComponent* Target = ActiveTarget.Get())
+	if (UPrimitiveComponent *Target = ActiveTarget.Get())
 	{
 		if (bCommit)
 		{
@@ -688,31 +820,22 @@ void UDIVEPolarDriveAction::EndInteraction_Implementation(const bool bCommit)
 		{
 			RestorePolarOnCancel(Target);
 		}
-		if (ShouldRestoreIsolationOnEnd())
-		{
-			RestoreDrivenPrimitiveIsolation(Target, SavedCollisionEnabled, bSavedAutoWeld, bHasSavedIsolation);
-		}
 	}
 
-	bHasSavedIsolation = false;
 	ActiveTarget.Reset();
 	ClearPolarAccumulated();
-	ClearPolarGestureState(
-		FrozenAxisWorld,
-		AxisOrigin,
-		PlaneBasisU,
-		PlaneBasisV,
-		PreviousPlaneVector,
-		bAwaitingPolarSeed);
+	ClearPolarGestureState(FrozenAxisWorld, AxisOrigin, PlaneBasisU, PlaneBasisV, PreviousPlaneVector,
+	                       bAwaitingPolarSeed);
 	NotifyInteractionCompleted();
 }
 
 UDIVERotaryDriveAction::UDIVERotaryDriveAction()
 {
+	ResourceScope = EDIVEActionResourceScope::Control;
 	DisplayName = NSLOCTEXT("DIVE", "RotaryDrive", "Rotate");
 }
 
-bool UDIVERotaryDriveAction::SeedPolarFromRest(UPrimitiveComponent* Target)
+bool UDIVERotaryDriveAction::SeedPolarFromRest(UPrimitiveComponent *Target)
 {
 	if (!Target)
 	{
@@ -720,40 +843,29 @@ bool UDIVERotaryDriveAction::SeedPolarFromRest(UPrimitiveComponent* Target)
 	}
 
 	StartRelativeRotation = Target->GetRelativeRotation();
-	FDrivenPrimitiveRest& RestState = RestStore.GetOrCapture(Target);
+	FDrivenPrimitiveRest &RestState = ActiveDeviceState->GetDrivenRest().GetOrCapture(Target);
 	RestRelativeRotation = RestState.RelativeTransform.GetRotation();
 	AccumulatedDegrees = SeedUnwrappedDegrees(
-		SignedDegreesAroundAxis(
-			RestRelativeRotation,
-			Target->GetRelativeRotation().Quaternion(),
-			DriveAxisLocal(Axis)),
-		RestState.CommittedAngleDegrees);
-	AccumulatedDegrees = ClampToLimits(
-		AccumulatedDegrees,
-		bLimitAngle,
-		MinAngleDegrees,
-		MaxAngleDegrees);
+	    SignedDegreesAroundAxis(RestRelativeRotation, Target->GetRelativeRotation().Quaternion(), DriveAxisLocal(Axis)),
+	    RestState.CommittedAngleDegrees);
+	AccumulatedDegrees = ClampToLimits(AccumulatedDegrees, bLimitAngle, MinAngleDegrees, MaxAngleDegrees);
 	ApplyAccumulated();
 	return true;
 }
 
 void UDIVERotaryDriveAction::ApplyPolarDeltaDegrees(const float DeltaDegrees)
 {
-	AccumulatedDegrees = IntegrateAgainstLimits(
-		AccumulatedDegrees,
-		DeltaDegrees,
-		bLimitAngle,
-		MinAngleDegrees,
-		MaxAngleDegrees);
+	AccumulatedDegrees =
+	    IntegrateAgainstLimits(AccumulatedDegrees, DeltaDegrees, bLimitAngle, MinAngleDegrees, MaxAngleDegrees);
 	ApplyAccumulated();
 }
 
-void UDIVERotaryDriveAction::CommitPolarRest(UPrimitiveComponent* Target)
+void UDIVERotaryDriveAction::CommitPolarRest(UPrimitiveComponent *Target)
 {
-	RestStore.CommitAngle(Target, GetAppliedDegrees());
+	ActiveDeviceState->GetDrivenRest().CommitAngle(Target, GetAppliedDegrees());
 }
 
-void UDIVERotaryDriveAction::RestorePolarOnCancel(UPrimitiveComponent* Target)
+void UDIVERotaryDriveAction::RestorePolarOnCancel(UPrimitiveComponent *Target)
 {
 	if (bRestoreOnCancel)
 	{
@@ -773,7 +885,7 @@ void UDIVERotaryDriveAction::ClearPolarAccumulated()
 
 void UDIVERotaryDriveAction::ApplyAccumulated()
 {
-	UPrimitiveComponent* Target = ActiveTarget.Get();
+	UPrimitiveComponent *Target = ActiveTarget.Get();
 	if (!Target)
 	{
 		return;
@@ -829,7 +941,9 @@ FDIVEInteractionValue UDIVERotaryDriveAction::MakeInteractionValue() const
 	else
 	{
 		Value.Absolute = GetAppliedDegrees();
-		Value.AbsoluteMax = 0.f;
+		Value.bHasDomainRange = bLimitAngle;
+		Value.AbsoluteMin = bLimitAngle ? FMath::Min(MinAngleDegrees, MaxAngleDegrees) : 0.f;
+		Value.AbsoluteMax = bLimitAngle ? FMath::Max(MinAngleDegrees, MaxAngleDegrees) : 0.f;
 		Value.Unit = EDIVEInteractionValueUnit::Degrees;
 	}
 	return Value;
@@ -841,7 +955,25 @@ UDIVEThreadedDriveAction::UDIVEThreadedDriveAction()
 	DegreesPerPixel = 0.35f;
 }
 
-bool UDIVEThreadedDriveAction::SeedPolarFromRest(UPrimitiveComponent* Target)
+bool UDIVEThreadedDriveAction::BeginInteraction_Implementation(const FDIVEActionContext &Context)
+{
+	UDIVEInspectableComponent *Device = Cast<UDIVEInspectableComponent>(Context.SourceComponent);
+	UPrimitiveComponent *Target = Context.Target.Get();
+	if (!Device || !Target)
+		return false;
+	TArray<UPrimitiveComponent *> Aggregate;
+	DIVEDisassembly::BuildThreadedReleaseAggregate(Device, Device->GetOwner(), Target, Aggregate);
+	if (Aggregate.IsEmpty())
+		Aggregate.Add(Target);
+	const FDIVEActionBinding *Binding = DIVEDisassembly::FindOwningBinding(Device, this);
+	FDIVEPartInstallation *Record = Device->GetRuntimeState()->CaptureInstallation(
+	    Target, Binding ? Binding->BindingId : Context.BindingId, Aggregate);
+	if (!Record || Record->bDemounted)
+		return false;
+	return Super::BeginInteraction_Implementation(Context);
+}
+
+bool UDIVEThreadedDriveAction::SeedPolarFromRest(UPrimitiveComponent *Target)
 {
 	if (!Target)
 	{
@@ -849,22 +981,19 @@ bool UDIVEThreadedDriveAction::SeedPolarFromRest(UPrimitiveComponent* Target)
 	}
 
 	StartRelativeTransform = Target->GetRelativeTransform();
-	FDrivenPrimitiveRest& RestState = RestStore.GetOrCapture(Target);
-	RecaptureThreadedRestIfOffScrew(RestState, Target, Axis);
+	FDrivenPrimitiveRest &RestState = ActiveDeviceState->GetDrivenRest().GetOrCapture(Target);
+	if (!ActiveDeviceState->IsDeviceRegistered())
+		RecaptureThreadedRestIfOffScrew(RestState, Target, Axis);
 	RestRelativeTransform = RestState.RelativeTransform;
 	if (PitchCmPerTurn > KINDA_SMALL_NUMBER)
 	{
-		AccumulatedTurns = SeedTravelAlongAxis(
-			RestRelativeTransform,
-			StartRelativeTransform,
-			DriveAxisLocal(Axis)) / PitchCmPerTurn;
+		AccumulatedTurns =
+		    SeedTravelAlongAxis(RestRelativeTransform, StartRelativeTransform, DriveAxisLocal(Axis)) / PitchCmPerTurn;
 	}
 	else
 	{
 		const float PrincipalDegrees = SignedDegreesAroundAxis(
-			RestRelativeTransform.GetRotation(),
-			StartRelativeTransform.GetRotation(),
-			DriveAxisLocal(Axis));
+		    RestRelativeTransform.GetRotation(), StartRelativeTransform.GetRotation(), DriveAxisLocal(Axis));
 		AccumulatedTurns = SeedUnwrappedDegrees(PrincipalDegrees, RestState.CommittedTurns * 360.f) / 360.f;
 	}
 	AccumulatedTurns = ClampToLimits(AccumulatedTurns, true, 0.f, TurnsToRelease);
@@ -888,12 +1017,12 @@ void UDIVEThreadedDriveAction::ApplyPolarDeltaDegrees(const float DeltaDegrees)
 	}
 }
 
-void UDIVEThreadedDriveAction::CommitPolarRest(UPrimitiveComponent* Target)
+void UDIVEThreadedDriveAction::CommitPolarRest(UPrimitiveComponent *Target)
 {
-	RestStore.CommitTurns(Target, GetAppliedTurns());
+	ActiveDeviceState->GetDrivenRest().CommitTurns(Target, GetAppliedTurns());
 }
 
-void UDIVEThreadedDriveAction::RestorePolarOnCancel(UPrimitiveComponent* Target)
+void UDIVEThreadedDriveAction::RestorePolarOnCancel(UPrimitiveComponent *Target)
 {
 	if (!bReleased && bRestoreOnCancel)
 	{
@@ -917,14 +1046,9 @@ bool UDIVEThreadedDriveAction::ShouldStopPolarUpdates() const
 	return bReleased;
 }
 
-bool UDIVEThreadedDriveAction::ShouldRestoreIsolationOnEnd() const
-{
-	return !bReleased;
-}
-
 void UDIVEThreadedDriveAction::ApplyAccumulated()
 {
-	UPrimitiveComponent* Target = ActiveTarget.Get();
+	UPrimitiveComponent *Target = ActiveTarget.Get();
 	if (!Target)
 	{
 		return;
@@ -944,17 +1068,41 @@ void UDIVEThreadedDriveAction::ApplyAccumulated()
 
 void UDIVEThreadedDriveAction::ReleaseTarget()
 {
-	UPrimitiveComponent* Target = ActiveTarget.Get();
+	UPrimitiveComponent *Target = ActiveTarget.Get();
 	if (!Target || bReleased)
 	{
 		return;
 	}
 
 	bReleased = true;
-	RestoreDrivenPrimitiveIsolation(Target, SavedCollisionEnabled, bSavedAutoWeld, bHasSavedIsolation);
-	bHasSavedIsolation = false;
-	Target->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
-	Target->SetSimulatePhysics(true);
+
+	const FDIVEActionContext Context = GetInteractionContext();
+	UDIVEInspectableComponent *Inspectable = Cast<UDIVEInspectableComponent>(Context.SourceComponent);
+	AActor *DeviceHost = Context.DeviceHost.Get();
+	if (!DeviceHost)
+	{
+		DeviceHost = Target->GetOwner();
+	}
+
+	TArray<UPrimitiveComponent *> Aggregate;
+	DIVEDisassembly::BuildThreadedReleaseAggregate(Inspectable, DeviceHost, Target, Aggregate);
+	if (Aggregate.IsEmpty())
+	{
+		Aggregate.Add(Target);
+	}
+	else
+	{
+		Aggregate.Remove(Target);
+		Aggregate.Insert(Target, 0);
+	}
+
+	FDIVEPartInstallation *Record = Inspectable ? Inspectable->GetRuntimeState()->FindInstallation(Target) : nullptr;
+	if (!Record)
+		return;
+	Record->bDemounted = true;
+	Inspectable->GetRuntimeState()->NotifyStateChanged();
+	DIVEDisassembly::ApplyDisposition(Aggregate, Disposition, KinematicOffset);
+
 	NotifyInteractionValue(MakeInteractionValue());
 	NotifyInteractionCompleted();
 }
@@ -978,6 +1126,8 @@ FDIVEInteractionValue UDIVEThreadedDriveAction::MakeInteractionValue() const
 	FDIVEInteractionValue Value;
 	Value.Normalized = GetNormalizedValue();
 	Value.Absolute = GetAppliedTurns();
+	Value.bHasDomainRange = true;
+	Value.AbsoluteMin = 0.f;
 	Value.AbsoluteMax = TurnsToRelease;
 	Value.Unit = EDIVEInteractionValueUnit::Turns;
 	return Value;
@@ -985,23 +1135,19 @@ FDIVEInteractionValue UDIVEThreadedDriveAction::MakeInteractionValue() const
 
 UDIVELinearDriveAction::UDIVELinearDriveAction()
 {
+	ResourceScope = EDIVEActionResourceScope::Control;
 	DisplayName = NSLOCTEXT("DIVE", "LinearDrive", "Slide");
 }
 
-bool UDIVELinearDriveAction::CanExecute_Implementation(const FDIVEActionContext& Context) const
+bool UDIVELinearDriveAction::CanExecute_Implementation(const FDIVEActionContext &Context) const
 {
-	return Super::CanExecute_Implementation(Context)
-		&& Context.Target != nullptr;
+	return Super::CanExecute_Implementation(Context) && Context.Target != nullptr;
 }
 
 namespace
 {
-void ClearLinearGestureState(
-	FVector& FrozenAxisWorld,
-	FVector& AxisOrigin,
-	float& PreviousParameterCm,
-	bool& bHasPreviousParameter,
-	bool& bAwaitingLinearSeed)
+void ClearLinearGestureState(FVector &FrozenAxisWorld, FVector &AxisOrigin, float &PreviousParameterCm,
+                             bool &bHasPreviousParameter, bool &bAwaitingLinearSeed)
 {
 	FrozenAxisWorld = FVector::ZeroVector;
 	AxisOrigin = FVector::ZeroVector;
@@ -1010,21 +1156,18 @@ void ClearLinearGestureState(
 	bAwaitingLinearSeed = false;
 }
 
-void InitializeLinearGestureState(
-	const FDIVEActionContext& Context,
-	UPrimitiveComponent* Target,
-	const EDIVEDriveAxis Axis,
-	FVector& OutFrozenAxisWorld,
-	FVector& OutAxisOrigin,
-	float& OutPreviousParameterCm,
-	bool& bOutHasPreviousParameter,
-	bool& bOutAwaitingLinearSeed)
+void InitializeLinearGestureState(const FDIVEActionContext &Context, UPrimitiveComponent *Target,
+                                  const EDIVEDriveAxis Axis, FVector &OutFrozenAxisWorld, FVector &OutAxisOrigin,
+                                  float &OutPreviousParameterCm, bool &bOutHasPreviousParameter,
+                                  bool &bOutAwaitingLinearSeed)
 {
-	const FVector SeedPoint = Context.PickHit.bBlockingHit
-		? FVector(Context.PickHit.ImpactPoint)
-		: Target->GetComponentLocation();
-	OutFrozenAxisWorld = DriveAxisWorld(Target, Axis);
-	OutAxisOrigin = DIVE::ProjectPointOntoAxis(SeedPoint, Target->GetComponentLocation(), OutFrozenAxisWorld);
+	const FVector SeedPoint =
+	    Context.PickHit.bBlockingHit ? FVector(Context.PickHit.ImpactPoint) : Target->GetComponentLocation();
+	const FTransform Frame = GestureFrame(Target);
+	OutFrozenAxisWorld = Frame.InverseTransformVectorNoScale(DriveAxisWorld(Target, Axis)).GetSafeNormal();
+	OutAxisOrigin =
+	    DIVE::ProjectPointOntoAxis(Frame.InverseTransformPosition(SeedPoint),
+	                               Frame.InverseTransformPosition(Target->GetComponentLocation()), OutFrozenAxisWorld);
 	// Live pointer seeds on the first Update. Using PickHit as previous would jump
 	// when the gesture starts from the context menu (cursor is off the rail).
 	OutPreviousParameterCm = 0.f;
@@ -1032,22 +1175,13 @@ void InitializeLinearGestureState(
 	bOutAwaitingLinearSeed = true;
 }
 
-float ResolveLinearDeltaCm(
-	const FDIVEInteractionUpdate& Update,
-	const FVector& AxisOrigin,
-	const FVector& FrozenAxisWorld,
-	float& InOutPreviousParameterCm,
-	bool& bInOutHasPreviousParameter,
-	bool& bInOutAwaitingLinearSeed,
-	const float CmPerPixel)
+float ResolveLinearDeltaCm(const FDIVEInteractionUpdate &Update, const FVector &AxisOrigin,
+                           const FVector &FrozenAxisWorld, float &InOutPreviousParameterCm,
+                           bool &bInOutHasPreviousParameter, bool &bInOutAwaitingLinearSeed, const float CmPerPixel)
 {
-	const FDIVEPointerAxisTravelResult Travel = DIVE::MapPointerToAxisTravel(
-		AxisOrigin,
-		FrozenAxisWorld,
-		Update.ViewLocation,
-		Update.PickRayDir,
-		bInOutHasPreviousParameter,
-		InOutPreviousParameterCm);
+	const FDIVEPointerAxisTravelResult Travel =
+	    DIVE::MapPointerToAxisTravel(AxisOrigin, FrozenAxisWorld, Update.ViewLocation, Update.PickRayDir,
+	                                 bInOutHasPreviousParameter, InOutPreviousParameterCm);
 
 	if (bInOutAwaitingLinearSeed)
 	{
@@ -1077,107 +1211,79 @@ float ResolveLinearDeltaCm(
 	// Lost a stable projection (parallel / behind-camera). Drop the latch so the
 	// next valid hit re-seeds instead of applying a jump from the last parameter.
 	bInOutHasPreviousParameter = false;
-	return DIVE::MapScreenDeltaToAxisTravel(
-		Update.ScreenDelta,
-		Update.ViewRotation,
-		FrozenAxisWorld,
-		CmPerPixel);
+	return DIVE::MapScreenDeltaToAxisTravel(Update.ScreenDelta, Update.ViewRotation, FrozenAxisWorld, CmPerPixel);
 }
 } // namespace
 
-bool UDIVELinearDriveAction::BeginInteraction_Implementation(const FDIVEActionContext& Context)
+bool UDIVELinearDriveAction::BeginInteraction_Implementation(const FDIVEActionContext &Context)
 {
-	UPrimitiveComponent* Target = Context.Target.Get();
+	UDIVEInspectableComponent *Device = Cast<UDIVEInspectableComponent>(Context.SourceComponent);
+	if (!Device)
+		return false;
+	ActiveDeviceState = Device->GetRuntimeState();
+	UPrimitiveComponent *Target = Context.Target.Get();
 	if (!Target)
 	{
 		return false;
 	}
 
-	IsolateDrivenPrimitive(Target, SavedCollisionEnabled, bSavedAutoWeld, bHasSavedIsolation);
+	if (!DIVE::IsKinematicControlProfile(Target, false))
+		return false;
 	ActiveTarget = Target;
 	StartRelativeTransform = Target->GetRelativeTransform();
-	FDrivenPrimitiveRest& RestState = RestStore.GetOrCapture(Target);
-	RecaptureLinearRestIfReoriented(RestState, Target);
+	FDrivenPrimitiveRest &RestState = ActiveDeviceState->GetDrivenRest().GetOrCapture(Target);
+	if (!ActiveDeviceState->IsDeviceRegistered())
+		RecaptureLinearRestIfReoriented(RestState, Target);
 	RestRelativeTransform = RestState.RelativeTransform;
-	AccumulatedTravelCm = SeedTravelAlongAxis(
-		RestRelativeTransform,
-		StartRelativeTransform,
-		DriveAxisLocal(Axis));
-	AccumulatedTravelCm = ClampToLimits(
-		AccumulatedTravelCm,
-		bLimitTravel,
-		MinTravelCm,
-		MaxTravelCm);
+	AccumulatedTravelCm = SeedTravelAlongAxis(RestRelativeTransform, StartRelativeTransform, DriveAxisLocal(Axis));
+	AccumulatedTravelCm = ClampToLimits(AccumulatedTravelCm, bLimitTravel, MinTravelCm, MaxTravelCm);
 	ApplyAccumulated();
-	InitializeLinearGestureState(
-		Context,
-		Target,
-		Axis,
-		FrozenAxisWorld,
-		AxisOrigin,
-		PreviousParameterCm,
-		bHasPreviousParameter,
-		bAwaitingLinearSeed);
+	InitializeLinearGestureState(Context, Target, Axis, FrozenAxisWorld, AxisOrigin, PreviousParameterCm,
+	                             bHasPreviousParameter, bAwaitingLinearSeed);
 	NotifyInteractionValue(MakeInteractionValue());
 	return true;
 }
 
-void UDIVELinearDriveAction::UpdateInteraction_Implementation(const FDIVEInteractionUpdate& Update)
+void UDIVELinearDriveAction::UpdateInteraction_Implementation(const FDIVEInteractionUpdate &Update)
 {
-	UPrimitiveComponent* Target = ActiveTarget.Get();
+	UPrimitiveComponent *Target = ActiveTarget.Get();
 	if (!Target || !IsInteractionActive())
 	{
 		return;
 	}
 
-	const float DeltaCm = ResolveLinearDeltaCm(
-		Update,
-		AxisOrigin,
-		FrozenAxisWorld,
-		PreviousParameterCm,
-		bHasPreviousParameter,
-		bAwaitingLinearSeed,
-		CmPerPixel);
+	const float DeltaCm =
+	    ResolveLinearDeltaCm(InGestureFrame(Update, Target), AxisOrigin, FrozenAxisWorld, PreviousParameterCm,
+	                         bHasPreviousParameter, bAwaitingLinearSeed, CmPerPixel);
 	if (FMath::IsNearlyZero(DeltaCm))
 	{
 		return;
 	}
-	AccumulatedTravelCm = IntegrateAgainstLimits(
-		AccumulatedTravelCm,
-		DeltaCm,
-		bLimitTravel,
-		MinTravelCm,
-		MaxTravelCm);
+	AccumulatedTravelCm = IntegrateAgainstLimits(AccumulatedTravelCm, DeltaCm, bLimitTravel, MinTravelCm, MaxTravelCm);
 	ApplyAccumulated();
 	NotifyInteractionValue(MakeInteractionValue());
 }
 
 void UDIVELinearDriveAction::EndInteraction_Implementation(const bool bCommit)
 {
-	if (UPrimitiveComponent* Target = ActiveTarget.Get())
+	if (UPrimitiveComponent *Target = ActiveTarget.Get())
 	{
 		if (!bCommit && bRestoreOnCancel)
 		{
 			SetDrivenRelativeTransform(Target, StartRelativeTransform);
 		}
-		RestoreDrivenPrimitiveIsolation(Target, SavedCollisionEnabled, bSavedAutoWeld, bHasSavedIsolation);
 	}
 
-	bHasSavedIsolation = false;
 	ActiveTarget.Reset();
 	AccumulatedTravelCm = 0.f;
-	ClearLinearGestureState(
-		FrozenAxisWorld,
-		AxisOrigin,
-		PreviousParameterCm,
-		bHasPreviousParameter,
-		bAwaitingLinearSeed);
+	ClearLinearGestureState(FrozenAxisWorld, AxisOrigin, PreviousParameterCm, bHasPreviousParameter,
+	                        bAwaitingLinearSeed);
 	NotifyInteractionCompleted();
 }
 
 void UDIVELinearDriveAction::ApplyAccumulated()
 {
-	UPrimitiveComponent* Target = ActiveTarget.Get();
+	UPrimitiveComponent *Target = ActiveTarget.Get();
 	if (!Target)
 	{
 		return;
@@ -1236,7 +1342,9 @@ FDIVEInteractionValue UDIVELinearDriveAction::MakeInteractionValue() const
 	else
 	{
 		Value.Absolute = GetAppliedTravelCm();
-		Value.AbsoluteMax = bLimitTravel ? FMath::Abs(MaxTravelCm - MinTravelCm) : 0.f;
+		Value.bHasDomainRange = bLimitTravel;
+		Value.AbsoluteMin = bLimitTravel ? FMath::Min(MinTravelCm, MaxTravelCm) : 0.f;
+		Value.AbsoluteMax = bLimitTravel ? FMath::Max(MinTravelCm, MaxTravelCm) : 0.f;
 		Value.Unit = EDIVEInteractionValueUnit::Centimeters;
 	}
 	return Value;

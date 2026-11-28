@@ -6,18 +6,15 @@
 #include "DIVECameraRig.h"
 #include "DIVEInspectableComponent.h"
 #include "DIVELog.h"
-#include "DIVESessionSubsystem.h"
+#include "DIVEMonitorSession.h"
 #include "Session/DIVESessionIsolationOps.h"
 
-bool FDIVESessionFocusOps::ApplyFocusTarget(
-	UDIVESessionSubsystem& Session,
-	const FDIVEFocusTarget& Target,
-	const bool bPushToStack,
-	const bool bBlendCamera,
-	const bool bResetOrbitDistance)
+bool FDIVESessionFocusOps::ApplyFocusTarget(UDIVEMonitorSession &Session, const FDIVEFocusTarget &Target,
+                                            const bool bPushToStack, const bool bBlendCamera,
+                                            const bool bResetOrbitDistance)
 {
-	UDIVEInspectableComponent* Inspectable = Session.ActiveInspectable.Get();
-	ADIVECameraRig* CameraRig = Session.ActiveCameraRig.Get();
+	UDIVEInspectableComponent *Inspectable = Session.ActiveInspectable.Get();
+	ADIVECameraRig *CameraRig = Session.ActiveCameraRig.Get();
 	if (!Inspectable || !CameraRig)
 	{
 		return false;
@@ -44,19 +41,21 @@ bool FDIVESessionFocusOps::ApplyFocusTarget(
 	constexpr bool bRefreshTransform = false;
 	if (Session.FocusedTarget.Kind == EDIVEFocusKind::Anchor)
 	{
-		if (UDIVEAnchorComponent* Anchor = Cast<UDIVEAnchorComponent>(Session.FocusedTarget.Anchor.Get()))
+		if (UDIVEAnchorComponent *Anchor = Cast<UDIVEAnchorComponent>(Session.FocusedTarget.Anchor.Get()))
 		{
 			CameraRig->SetAnchorViewpoint(Anchor->GetComponentLocation(), Anchor->GetViewRotation(), bRefreshTransform);
 		}
 		else
 		{
-			CameraRig->SetOrbitTarget(Session.FocusedTarget.GetPivotLocation(Session.ActiveDeviceHost.Get()), bRefreshTransform);
+			CameraRig->SetOrbitTarget(Session.FocusedTarget.GetPivotLocation(Session.ActiveDeviceHost.Get()),
+			                          bRefreshTransform);
 			CameraRig->SyncOrbitFromCurrentView();
 		}
 	}
 	else
 	{
-		CameraRig->SetOrbitTarget(Session.FocusedTarget.GetPivotLocation(Session.ActiveDeviceHost.Get()), bRefreshTransform);
+		CameraRig->SetOrbitTarget(Session.FocusedTarget.GetPivotLocation(Session.ActiveDeviceHost.Get()),
+		                          bRefreshTransform);
 	}
 
 	if (Session.FocusedTarget.Kind != EDIVEFocusKind::Anchor)
@@ -66,8 +65,8 @@ bool FDIVESessionFocusOps::ApplyFocusTarget(
 		if (bResetOrbitDistance)
 		{
 			const float OrbitDistance = Session.FocusedTarget.Kind == EDIVEFocusKind::Primitive
-				? Inspectable->ComputeOrbitDistanceForFocus(Session.FocusedTarget)
-				: Session.SessionDefaultOrbitDistance;
+			                                ? Inspectable->ComputeOrbitDistanceForFocus(Session.FocusedTarget)
+			                                : Session.SessionDefaultOrbitDistance;
 			CameraRig->SetOrbitDistance(OrbitDistance, bRefreshTransform);
 			CameraRig->SyncOrbitOrientationFromCurrentView();
 		}
@@ -93,15 +92,15 @@ bool FDIVESessionFocusOps::ApplyFocusTarget(
 	return true;
 }
 
-bool FDIVESessionFocusOps::ApplyInitialSessionFocus(UDIVESessionSubsystem& Session, const FName InitialFocusId)
+bool FDIVESessionFocusOps::ApplyInitialSessionFocus(UDIVEMonitorSession &Session, const FName InitialFocusId)
 {
 	if (InitialFocusId.IsNone())
 	{
 		return false;
 	}
 
-	UDIVEInspectableComponent* Inspectable = Session.ActiveInspectable.Get();
-	AActor* DeviceHost = Session.ActiveDeviceHost.Get();
+	UDIVEInspectableComponent *Inspectable = Session.ActiveInspectable.Get();
+	AActor *DeviceHost = Session.ActiveDeviceHost.Get();
 	if (!Inspectable || !DeviceHost)
 	{
 		return false;
@@ -110,12 +109,8 @@ bool FDIVESessionFocusOps::ApplyInitialSessionFocus(UDIVESessionSubsystem& Sessi
 	FDIVEFocusTarget Target;
 	if (!Inspectable->TryResolveStartFocusTarget(InitialFocusId, Target))
 	{
-		UE_LOG(
-			LogDIVE,
-			Warning,
-			TEXT("DIVE: InitialFocusId '%s' not found on '%s'; falling back to device root."),
-			*InitialFocusId.ToString(),
-			*GetNameSafe(DeviceHost));
+		UE_LOG(LogDIVE, Warning, TEXT("DIVE: InitialFocusId '%s' not found on '%s'; falling back to device root."),
+		       *InitialFocusId.ToString(), *GetNameSafe(DeviceHost));
 		return false;
 	}
 

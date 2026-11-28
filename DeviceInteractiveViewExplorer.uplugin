@@ -3,13 +3,13 @@
 	"Version": 1,
 	"VersionName": "0.8-dev",
 	"FriendlyName": "DIVE - Device Interactive View Explorer",
-	"Description": "Modal detailed inspection and maintenance sessions for complex devices. Orbit camera, authored viewpoints, object-based context menu actions (UDIVEDeviceAction), and physical proxy controls. DIVERuntime is self-contained (no ACTS or MESS). Physical-mode GRIP grab lives in the sibling plugin DIVEGRIPBridge (enable separately).",
+	"Description": "Device action graph, kinematic controls, disassembly and monitor inspection. Optional GRIP integration is the internal DIVEGRIPBridge module; DIVECore/DIVERuntime remain GRIP-independent.",
 	"Category": "Gameplay",
 	"CreatedBy": "",
 	"CreatedByURL": "",
 	"DocsURL": "",
 	"MarketplaceURL": "",
-	"CanContainContent": false,
+	"CanContainContent": true,
 	"IsBetaVersion": true,
 	"IsExperimentalVersion": false,
 	"Installed": false,
@@ -21,6 +21,11 @@
 		{
 			"Name": "DataValidation",
 			"Enabled": true
+		},
+		{
+			"Name": "GraspRigidbodyInertialPhysics",
+			"Enabled": false,
+			"Optional": true
 		}
 	],
 	"Modules": [
@@ -37,7 +42,10 @@
 		{
 			"Name": "DIVERuntimeDev",
 			"Type": "DeveloperTool",
-			"LoadingPhase": "Default"
+			"LoadingPhase": "Default",
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "DIVEUncooked",
@@ -47,6 +55,11 @@
 		{
 			"Name": "DIVEUnrealEditor",
 			"Type": "Editor",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "DIVEGRIPBridge",
+			"Type": "Runtime",
 			"LoadingPhase": "Default"
 		}
 	]

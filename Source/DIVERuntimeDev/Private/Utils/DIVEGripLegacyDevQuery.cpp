@@ -4,42 +4,42 @@
 
 #include "DIVEPawnPhysicalDrive.h"
 #include "DIVEPawnPhysicalDriveResolve.h"
-#include "DIVESessionSubsystem.h"
+#include "DIVEMonitorSession.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
 
 namespace DIVEGripLegacyDevQueryPrivate
 {
-	const UDIVESessionSubsystem* GetDiveSubsystem(const AActor* Owner)
+const UDIVEMonitorSession *GetDiveSubsystem(const AActor *Owner)
+{
+	if (!Owner)
 	{
-		if (!Owner)
-		{
-			return nullptr;
-		}
-
-		UWorld* World = Owner->GetWorld();
-		return World ? World->GetSubsystem<UDIVESessionSubsystem>() : nullptr;
+		return nullptr;
 	}
-}
 
-bool DIVEGripLegacyDevQuery::TryForwardMouseWheelToGrip(const AActor* Owner, const float WheelDelta)
+	UWorld *World = Owner->GetWorld();
+	return World ? UDIVEMonitorSession::ForUniqueLocalPlayer(World) : nullptr;
+}
+} // namespace DIVEGripLegacyDevQueryPrivate
+
+bool DIVEGripLegacyDevQuery::TryForwardMouseWheelToGrip(const AActor *Owner, const float WheelDelta)
 {
 	if (!Owner || FMath::IsNearlyZero(WheelDelta))
 	{
 		return false;
 	}
 
-	const UDIVESessionSubsystem* DiveSubsystem = DIVEGripLegacyDevQueryPrivate::GetDiveSubsystem(Owner);
+	const UDIVEMonitorSession *DiveSubsystem = DIVEGripLegacyDevQueryPrivate::GetDiveSubsystem(Owner);
 	if (!DiveSubsystem || !DiveSubsystem->IsPawnPhysicalDriveActive())
 	{
 		return false;
 	}
 
-	APawn* Pawn = const_cast<APawn*>(Cast<APawn>(Owner));
-	if (IDIVEPawnPhysicalDrive* Drive = DIVEPawnPhysicalDriveResolve::FindOnPawn(Pawn))
+	APawn *Pawn = const_cast<APawn *>(Cast<APawn>(Owner));
+	if (IDIVEPawnPhysicalDrive *Drive = DIVEPawnPhysicalDriveResolve::FindOnPawn(Pawn))
 	{
-		if (UObject* DriveObject = Cast<UObject>(Drive))
+		if (UObject *DriveObject = Cast<UObject>(Drive))
 		{
 			IDIVEPawnPhysicalDrive::Execute_HandlePawnPhysicalGrabHoldDistanceScroll(DriveObject, WheelDelta);
 			return true;

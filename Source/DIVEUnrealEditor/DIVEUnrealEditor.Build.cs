@@ -29,7 +29,8 @@ public class DIVEUnrealEditor : ModuleRules
 			// Slate SComboBox in DIVEActionBindingCustomization instantiates EKeys (LNK2019 without this).
 			"InputCore",
 			"DIVEUncooked",
-			"Kismet"
+			"Kismet",
+			"KismetCompiler", "BlueprintGraph", "AssetRegistry", "Json", "UMG"
 		});
 	}
 }
