@@ -21,9 +21,11 @@ def write_json(path, value):
 
 def inputs(root):
     result = {}
-    excluded = {"Binaries", "Intermediate", "Saved", ".git", "__pycache__"}
+    excluded = {"Binaries", "Intermediate", "Saved", "DerivedDataCache", ".git", "__pycache__"}
     for current, directories, files in os.walk(root):
-        directories[:] = sorted(name for name in directories if name not in excluded)
+        relative = Path(current).relative_to(root)
+        directories[:] = sorted(name for name in directories if name not in excluded
+                                and not (name == "FileOpenOrder" and "Build" in relative.parts))
         for name in sorted(files):
             path = Path(current) / name
             result[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()

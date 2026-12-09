@@ -62,7 +62,12 @@ class AcceptanceFilesystemTests(unittest.TestCase):
         (self.root / "Source/kept.cpp").write_bytes(b"source")
         (self.root / "Source/Intermediate").mkdir()
         (self.root / "Source/Intermediate/ignored.cpp").write_bytes(b"generated")
-        self.assertEqual(set(acceptance.inputs(self.root)), {"Source/kept.cpp"})
+        (self.root / "DerivedDataCache").mkdir()
+        (self.root / "DerivedDataCache/cache.bin").write_bytes(b"generated")
+        (self.root / "Build/Windows/FileOpenOrder").mkdir(parents=True)
+        (self.root / "Build/Windows/FileOpenOrder/CookerOpenOrder.log").write_bytes(b"generated")
+        (self.root / "Build/Windows/icon.ico").write_bytes(b"authored")
+        self.assertEqual(set(acceptance.inputs(self.root)), {"Source/kept.cpp", "Build/Windows/icon.ico"})
 
     def test_editor_build_certificate_rejects_stale_source_and_dll(self):
         host = self.root / "Host"
