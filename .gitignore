@@ -11,3 +11,7 @@ DerivedDataCache/
 *.userosscache
 .DS_Store
 Thumbs.db
+
+# Python acceptance runner caches
+__pycache__/
+*.pyc

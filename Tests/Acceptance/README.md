@@ -1,0 +1,41 @@
+# Воспроизводимая приёмка DIVE
+
+`python Tests/Acceptance/acceptance.py prepare --output F:/repositories/DIVE-validation/<run> --variant on`
+создаёт source-copy host без KDP/Saved. Рабочие плагины не изменяются.
+Варианты GRIP: `on`, `off` (установлен, выключен), `absent` (каталог исключён).
+`configure --variant <variant>` переключает уже созданную копию. Перед проверкой
+обновлённого DIVE выполнить `sync`; `sync-fixture` обновляет только host,
+сохраняя выбранный baseline Source. Передавать выбранный `--variant` также build/package.
+
+Порядок: `build`, `test --prefix DIVE.+DIVEAcceptance.GenerateFixtures+DIVEBaseline.UI.`,
+`package --configuration Development`, `smoke --configuration Development`;
+повторить package/smoke с `Shipping`. `build --game --configuration Shipping`
+проверяет Game target отдельно. `editor-smoke` ускоряет диагностику runtime-сценария,
+но не заменяет запуск packaged exe.
+
+Editor generator сохраняет runtime-parent Blueprint fixtures в `/Game/DIVEAcceptance`:
+настоящие VM hooks, typed submit и legacy event wiring. Smoke загружает их после cook,
+проверяет счётчики событий, сессию, доступность outliner, два цикла demount/install;
+при GRIP on — реальный захват, handoff, защиту от старого End и внешний Release;
+без backend — явный MissingBackend. Engine plugins выключены по умолчанию,
+необходимые зависимости включены явно в host descriptor. Это исключает случайную
+зависимость Game от установленных Editor/developer plugins движка.
+
+UI-прогоны: `test --prefix DIVE.UI. --resx 1920 --resy 1080 --dpi 1.5`.
+VisualFrame проверяет геометрию настоящих player-screen widgets и сохраняет их
+Slate-композицию через FWidgetRenderer, поскольку desktop screenshot при
+RenderOffscreen может быть чёрным. Композиция не является проверкой 3D-сцены,
+физического дисплея или VR. Для исходного HEAD независимые `DIVEBaseline.UI.`
+ожидаемо выявляют дефекты; их FAIL — baseline, а не разрешённый результат текущего Source.
+
+Нулевой exit code сборки/Engine не заменяет отчёт: runner требует непустой automation
+report без Failed/NotRun и свежий smoke JSON с passed=true. Timestamped logs,
+receipts и inputs manifests связывают команды с конкретным содержимым копии.
+Отдельные smoke JSON сохраняются до следующего запуска; latest файлы — указатели.
+
+Бюджет всех runs в F:/repositories/DIVE-validation — 20 GiB;
+компактных evidence — до 1 GiB, срок 14 дней. Матрицу выполнять последовательно.
+После проверки сохранения компактных результатов и фиксации инструментов в Git
+очистить собственные generated Host/Package-* явной операцией `clean`.
+Она требует ownership receipt и проверяет границы пути. Исходники инструментов,
+рабочие плагины и пользовательский Content очисткой не затрагиваются.
