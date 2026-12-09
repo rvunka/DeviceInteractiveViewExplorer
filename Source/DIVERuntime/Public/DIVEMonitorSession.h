@@ -42,6 +42,12 @@ class DIVERUNTIME_API UDIVEMonitorSession : public ULocalPlayerSubsystem
 	GENERATED_BODY()
 
   public:
+	/** Lifetime identity for presentation callbacks; changes when a session ends/restarts. */
+	uint64 GetSessionGeneration() const
+	{
+		return SessionGeneration;
+	}
+
 	virtual void Initialize(FSubsystemCollectionBase &Collection) override;
 	virtual void Deinitialize() override;
 	APlayerController *GetSessionController() const;

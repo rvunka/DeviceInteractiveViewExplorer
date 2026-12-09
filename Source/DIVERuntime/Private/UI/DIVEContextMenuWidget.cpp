@@ -308,39 +308,18 @@ float UDIVEContextMenuWidget::GetSectionDividerHeight(const FText &Header) const
 	return Height;
 }
 
-float UDIVEContextMenuWidget::GetEstimatedMenuHeight() const
-{
-	const float ViewportScale = GetViewportScaleSafe(this);
-	const float RowHeight = SnapSlateUnitsToPhysicalPixel(CachedStyle.RowHeight, ViewportScale);
-
-	float Height = SnapSlateUnitsToPhysicalPixel(CachedStyle.PanelPadding * 2.f + 2.f, ViewportScale);
-
-	for (const FDIVEContextMenuEntry &Entry : CachedEntries)
-	{
-		if (Entry.bIsSeparator)
-		{
-			Height += GetSectionDividerHeight(Entry.DisplayName);
-		}
-		else
-		{
-			Height += RowHeight * (!Entry.bEnabled && Entry.Reason != EDIVEActionReason::None ? 2.f : 1.f);
-		}
-	}
-
-	return Height;
-}
-
 FVector2D UDIVEContextMenuWidget::ClampPositionToViewport(const FVector2D &SlatePosition) const
 {
 	const float ViewportScale = GetViewportScaleSafe(this);
 	const FVector2D ViewportSlate = PixelToSlate(DIVEPlayerViewport::Get(GetOwningPlayer()).Size, ViewportScale);
 
 	const float Margin = 6.f;
-	const float EstimatedWidth = OuterFrame ? OuterFrame->GetDesiredSize().X : CachedStyle.MenuWidth;
-	const float EstimatedHeight = OuterFrame ? OuterFrame->GetDesiredSize().Y : GetEstimatedMenuHeight();
+	if (!OuterFrame)
+		return FVector2D::ZeroVector;
+	const FVector2D MenuSize = OuterFrame->GetDesiredSize();
 
-	const float MaxX = FMath::Max(Margin, ViewportSlate.X - EstimatedWidth - Margin);
-	const float MaxY = FMath::Max(Margin, ViewportSlate.Y - EstimatedHeight - Margin);
+	const float MaxX = FMath::Max(Margin, ViewportSlate.X - MenuSize.X - Margin);
+	const float MaxY = FMath::Max(Margin, ViewportSlate.Y - MenuSize.Y - Margin);
 
 	const FVector2D ClampedPosition(FMath::Clamp(SlatePosition.X, Margin, MaxX),
 	                                FMath::Clamp(SlatePosition.Y, Margin, MaxY));

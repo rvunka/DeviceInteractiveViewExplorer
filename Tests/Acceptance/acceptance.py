@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import time
 PLUGIN = Path(__file__).resolve().parents[2]
 TEMPLATES = Path(__file__).resolve().parent / "Host"
 GIB = 1024 ** 3
+VALIDATION_ROOT = Path("F:/repositories/DIVE-validation").resolve()
 
 
 def write_json(path, value):
@@ -19,15 +21,24 @@ def write_json(path, value):
 
 def inputs(root):
     result = {}
-    for path in sorted(root.rglob("*")):
-        if path.is_file() and not any(x in {"Binaries", "Intermediate", "Saved", ".git", "__pycache__"}
-                                      for x in path.relative_to(root).parts):
+    excluded = {"Binaries", "Intermediate", "Saved", ".git", "__pycache__"}
+    for current, directories, files in os.walk(root):
+        directories[:] = sorted(name for name in directories if name not in excluded)
+        for name in sorted(files):
+            path = Path(current) / name
             result[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
     return result
 
 
 def check_budget(output):
-    size = sum(p.stat().st_size for p in Path("F:/repositories/DIVE-validation").rglob("*") if p.is_file()) if output.exists() else 0
+    size = 0
+    for path in VALIDATION_ROOT.rglob("*"):
+        try:
+            if path.is_file():
+                size += path.stat().st_size
+        except FileNotFoundError:
+            # Cook/stage may replace a file between enumeration and stat.
+            continue
     if size > 20 * GIB:
         raise RuntimeError(f"Output budget exceeded: {size / GIB:.2f} GiB > 20 GiB. Review before continuing.")
     return size
@@ -40,20 +51,53 @@ def copy_changed(source, target):
     return str(target)
 
 
+def mirror_directory(source, target):
+    """Mirror only disposable source-copy directories; leave build products elsewhere intact."""
+    source, target = Path(source).resolve(), Path(target).resolve()
+    if (not target.is_relative_to(VALIDATION_ROOT) or target == VALIDATION_ROOT
+            or source == target or target.is_relative_to(source) or source.is_relative_to(target)):
+        raise RuntimeError("Unsafe source-copy target")
+    expected = {p.relative_to(source) for p in source.rglob("*") if p.is_file()
+                and "__pycache__" not in p.relative_to(source).parts and p.suffix != ".pyc"}
+    stale = [p for p in target.rglob("*") if p.is_file() and p.relative_to(target) not in expected]
+    for path in stale:
+        if not path.resolve().is_relative_to(target):
+            raise RuntimeError("Unsafe stale source-copy path")
+    for path in stale:
+        path.unlink()
+    if source.exists():
+        shutil.copytree(source, target, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"), copy_function=copy_changed)
+
+
 def copy_plugin(source, target):
+    target = Path(target)
+    if not target.resolve().is_relative_to(VALIDATION_ROOT) or target.resolve() == VALIDATION_ROOT:
+        raise RuntimeError("Unsafe plugin-copy target")
     target.mkdir(parents=True, exist_ok=True)
     for name in ("Source", "Config", "Content", "Resources"):
-        if (source / name).exists():
-            shutil.copytree(source / name, target / name, dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"), copy_function=copy_changed)
+        mirror_directory(source / name, target / name)
     for descriptor in source.glob("*.uplugin"):
         copy_changed(descriptor, target / descriptor.name)
 
 
+def write_public_consumer(host):
+    selected = host / "Plugins" / PLUGIN.name / "Source"
+    headers = []
+    for module in ("DIVECore", "DIVERuntime", "DIVEGRIPBridge"):
+        public = selected / module / "Public"
+        headers.extend(p.relative_to(public).as_posix() for p in sorted(public.rglob("*.h")))
+    consumer = host / "Source/DIVEAcceptanceHost/PublicConsumer.cpp"
+    data = "// Generated public consumer for the selected source snapshot.\n" + "".join(
+        '#include "' + name + '"\n' for name in headers)
+    if not consumer.exists() or consumer.read_text(encoding="utf-8") != data:
+        consumer.write_text(data, encoding="utf-8")
+
+
 def prepare(output, variant):
     host = output / "Host"
-    if host.exists():
-        raise RuntimeError("Host already exists. Use a separate --output or explicit clean after preserving receipts.")
+    if host.exists() or (output / "inputs.json").exists():
+        raise RuntimeError("Run already exists. Use a new --output; cleaned runs retain their evidence.")
     shutil.copytree(TEMPLATES, host)
     project = json.loads((host / "DIVEAcceptanceHost.uproject").read_text(encoding="utf-8"))
     project["Plugins"].append({"Name": "GraspRigidbodyInertialPhysics", "Enabled": variant == "on"})
@@ -63,8 +107,36 @@ def prepare(output, variant):
     if variant != "absent":
         copy_plugin(PLUGIN.parent / "GraspRigidbodyInertialPhysics",
                     host / "Plugins" / "GraspRigidbodyInertialPhysics")
+    write_public_consumer(host)
     write_json(output / "inputs.json", {"variant": variant, "host_inputs": inputs(host),
                                        "retention_days": 14, "budget_bytes": 20 * GIB})
+
+
+def native_inputs(host):
+    return {name: digest for name, digest in inputs(host).items()
+            if name.startswith(("Source/", "Config/")) or Path(name).suffix in {".uproject", ".uplugin"}
+            or (name.startswith("Plugins/") and len(Path(name).parts) > 2
+                and Path(name).parts[2] in {"Source", "Config"})}
+
+
+def editor_binaries(host):
+    files = list((host / "Binaries/Win64").glob("UnrealEditor-*.dll"))
+    files += list((host / "Plugins").glob("*/Binaries/Win64/UnrealEditor-*.dll"))
+    return {p.relative_to(host).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+
+
+def require_editor_build(output):
+    certificate = output / "editor-build.json"
+    data = json.loads(certificate.read_text(encoding="utf-8")) if certificate.exists() else {}
+    binaries = editor_binaries(output / "Host")
+    if (not binaries or data.get("native_inputs") != native_inputs(output / "Host")
+            or data.get("binaries") != binaries):
+        raise SystemExit("Fresh Editor build required: source/configuration or binaries changed")
+
+
+def package_products(package):
+    return {p.relative_to(package).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in package.rglob("*") if p.is_file() and p.suffix.lower() in {".exe", ".dll", ".pak", ".ucas", ".utoc"}}
 
 
 def run(output, label, command, additional_inputs=None):
@@ -82,13 +154,14 @@ def run(output, label, command, additional_inputs=None):
     input_hash = hashlib.sha256(input_path.read_bytes()).hexdigest()
     with log_path.open("wb") as log:
         proc = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-        while proc.poll() is None:
-            time.sleep(2)
-            try:
+        try:
+            while proc.poll() is None:
+                time.sleep(2)
                 check_budget(output)
-            except RuntimeError:
+        finally:
+            if proc.poll() is None:
                 subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
-                raise
+                proc.wait()
     receipt = {"command": command, "exit_code": proc.returncode, "seconds": time.time() - start,
                "log": str(log_path), "inputs": str(input_path), "inputs_sha256": input_hash, "output_bytes": check_budget(output)}
     write_json(output / f"{label}.receipt.json", receipt)
@@ -127,8 +200,8 @@ def main():
             raise SystemExit("Missing acceptance ownership receipt")
         if args.operation == "sync":
             copy_plugin(PLUGIN, output / "Host/Plugins" / PLUGIN.name)
-        shutil.copytree(TEMPLATES / "Source", output / "Host/Source", dirs_exist_ok=True, copy_function=copy_changed)
-        shutil.copytree(TEMPLATES / "Config", output / "Host/Config", dirs_exist_ok=True, copy_function=copy_changed)
+        mirror_directory(TEMPLATES / "Source", output / "Host/Source")
+        mirror_directory(TEMPLATES / "Config", output / "Host/Config")
         current_project = json.loads(project.read_text(encoding="utf-8"))
         template_project = json.loads((TEMPLATES / "DIVEAcceptanceHost.uproject").read_text(encoding="utf-8"))
         current_project["Modules"] = template_project["Modules"]
@@ -136,9 +209,7 @@ def main():
         for plugin in template_project["Plugins"]:
             if not any(p["Name"] == plugin["Name"] for p in current_project["Plugins"]): current_project["Plugins"].append(plugin)
         write_json(project, current_project)
-        selected_headers = output / "Host/Plugins" / PLUGIN.name / "Source/DIVERuntime/Public"
-        consumer = output / "Host/Source/DIVEAcceptanceHost/PublicConsumer.cpp"
-        consumer.write_text("// Public consumer for this selected source snapshot.\n" + "\n".join('#include "' + p.relative_to(selected_headers).as_posix() + '"' for p in sorted(selected_headers.rglob("*.h"))) + '\n#include "DIVEGRIPPhysicalDriveProvider.h"\n', encoding="utf-8")
+        write_public_consumer(output / "Host")
         write_json(output / "inputs.json", {"variant": args.variant, "host_inputs": inputs(output / "Host"),
                    "retention_days": 14, "budget_bytes": 20 * GIB})
     elif args.operation == "configure":
@@ -161,11 +232,17 @@ def main():
         write_json(output / "inputs.json", {"variant": args.variant, "host_inputs": inputs(output / "Host"),
                    "retention_days": 14, "budget_bytes": 20 * GIB})
     elif args.operation == "build":
+        before = native_inputs(output / "Host")
         target = "DIVEAcceptanceHost" if args.game else "DIVEAcceptanceHostEditor"
         run(output, f"build-{args.variant}-{target}-{args.configuration}", [str(args.engine / "Engine/Binaries/ThirdParty/DotNet/10.0/win-x64/dotnet.exe"),
             str(args.engine / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll"), target,
             "Win64", args.configuration, f"-Project={project}", "-NoHotReloadFromIDE", "-NoUBTMakefiles", "-NoUBA", "-WaitMutex"])
+        if before != native_inputs(output / "Host"):
+            raise SystemExit("Native inputs changed during build")
+        if not args.game:
+            write_json(output / "editor-build.json", {"native_inputs": before, "binaries": editor_binaries(output / "Host")})
     elif args.operation == "test":
+        require_editor_build(output)
         report_path = output / "Reports" / (time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + args.prefix.replace(".", "-"))
         run(output, "automation", [str(args.engine / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe"), str(project),
             "/Engine/Maps/Entry", "-game", "-RenderOffscreen", f"-ResX={args.resx}", f"-ResY={args.resy}", "-ForceRes", "-windowed",
@@ -179,11 +256,17 @@ def main():
         if report.get("failed", 0) or report.get("notRun", 0) or not report.get("tests"):
             raise SystemExit("Automation report contains failures/notRun or no tests")
     elif args.operation == "package":
+        before = inputs(output / "Host")
         run(output, f"package-{args.variant}-{args.configuration}", ["cmd", "/c", str(args.engine / "Engine/Build/BatchFiles/RunUAT.bat"),
             "BuildCookRun", f"-project={project}", "-noP4", "-platform=Win64", f"-clientconfig={args.configuration}",
             "-build", "-ubtargs=-WaitMutex", "-cook", "-map=/Engine/Maps/Entry", "-stage", "-pak", "-iostore", "-archive",
             f"-archivedirectory={output / ('Package-' + args.configuration)}", "-unattended", "-utf8output"])
+        if before != inputs(output / "Host"):
+            raise SystemExit("Host inputs changed during packaging")
+        write_json(output / ("package-" + args.configuration + ".json"), {"variant": args.variant,
+                   "host_inputs": before, "products": package_products(output / ("Package-" + args.configuration) / "Windows")})
     elif args.operation == "editor-smoke":
+        require_editor_build(output)
         smoke_path = output / "smoke-Editor.json"
         smoke_path.unlink(missing_ok=True)
         run(output, "smoke-Editor", [str(args.engine / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe"), str(project),
@@ -196,6 +279,11 @@ def main():
         smoke_path = output / ("smoke-" + args.configuration + ".json")
         smoke_path.unlink(missing_ok=True)
         package = output / ("Package-" + args.configuration) / "Windows"
+        certificate = output / ("package-" + args.configuration + ".json")
+        data = json.loads(certificate.read_text(encoding="utf-8")) if certificate.exists() else {}
+        if (data.get("variant") != args.variant or data.get("host_inputs") != inputs(output / "Host")
+                or not data.get("products") or data.get("products") != package_products(package)):
+            raise SystemExit("Fresh matching package required: variant, inputs or products changed")
         executables = list((package / "DIVEAcceptanceHost/Binaries/Win64").glob("DIVEAcceptanceHost*.exe"))
         if len(executables) != 1:
             raise SystemExit("Exactly one packaged executable required")

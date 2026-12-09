@@ -25,6 +25,7 @@ class DIVERUNTIME_API UDIVESessionChromeWidget : public UUserWidget
 
 	void RebuildChrome();
 	void RefreshVerb();
+	void RefreshHints();
 	FText ResolveModeLabel(EDIVESessionInteractionMode InMode) const;
 	FText ResolveModeVerb(EDIVESessionInteractionMode InMode) const;
 	FLinearColor ResolveModeTextColor(EDIVESessionInteractionMode InMode) const;

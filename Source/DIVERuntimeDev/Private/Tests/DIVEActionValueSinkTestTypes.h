@@ -104,6 +104,7 @@ class UDIVETestActionScenario : public UObject
 	GENERATED_BODY()
   public:
 	TFunction<void(UDIVEContinuousDeviceAction *, const FDIVEActionContext &)> OnBeginInstance;
+	TFunction<void()> DuringCondition;
 	TFunction<void()> DuringBegin;
 	TFunction<void()> DuringUpdate;
 	TFunction<void()> DuringEnd;
@@ -185,6 +186,22 @@ class UDIVETestBlockedAction : public UDIVEDeviceAction
 	{
 		(void)Context;
 		return false;
+	}
+};
+
+/** One-shot callback used to exercise presentation teardown during an availability query. */
+UCLASS()
+class UDIVETestCallbackCondition : public UDIVEActionCondition
+{
+	GENERATED_BODY()
+  public:
+	UPROPERTY() TObjectPtr<UDIVETestActionScenario> Scenario;
+	virtual bool Evaluate_Implementation(const FDIVEActionContext &) const override
+	{
+		auto Callback = Scenario ? MoveTemp(Scenario->DuringCondition) : TFunction<void()>();
+		if (Callback)
+			Callback();
+		return true;
 	}
 };
 

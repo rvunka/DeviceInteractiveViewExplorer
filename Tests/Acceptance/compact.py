@@ -15,6 +15,8 @@ def main():
     if output == root or not output.is_relative_to(root) or not (output / "inputs.json").is_file():
         raise SystemExit("Expected an owned acceptance run")
     archive = output / "compact-evidence.zip"
+    if archive.exists():
+        raise SystemExit("Evidence archive already exists; use a new run rather than overwrite preserved evidence")
     selected = []
     for item in output.rglob("*"):
         if not item.is_file() or item.is_symlink():
@@ -38,8 +40,9 @@ def main():
             index[name] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
             target.writestr(name, data)
         target.writestr("archive-index.json", json.dumps(index, indent=2))
-    if archive.stat().st_size > 1024**3:
-        raise SystemExit("Compact evidence exceeds 1 GiB")
+    compact_bytes = sum(p.stat().st_size for p in root.glob("*/compact-evidence.zip") if p.is_file())
+    if compact_bytes > 1024**3:
+        raise SystemExit("Combined compact evidence exceeds 1 GiB")
     with zipfile.ZipFile(archive) as source:
         if source.testzip() is not None:
             raise SystemExit("Archive CRC verification failed")

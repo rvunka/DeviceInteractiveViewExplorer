@@ -5,7 +5,10 @@
 Варианты GRIP: `on`, `off` (установлен, выключен), `absent` (каталог исключён).
 `configure --variant <variant>` переключает уже созданную копию. Перед проверкой
 обновлённого DIVE выполнить `sync`; `sync-fixture` обновляет только host,
-сохраняя выбранный baseline Source. Передавать выбранный `--variant` также build/package.
+сохраняя выбранный baseline Source. Sync зеркалит Source/Config/Content/Resources и удаляет
+исчезнувшие файлы только в собственной копии, сохраняя Binaries/Intermediate. Public
+consumer генерируется из всех публичных headers Core/Runtime/Bridge выбранного snapshot.
+Передавать выбранный `--variant` также build/package.
 
 Порядок: `build`, `test --prefix DIVE.+DIVEAcceptance.+DIVEBaseline.UI.`,
 `package --configuration Development`, `smoke --configuration Development`;
@@ -32,6 +35,12 @@ RenderOffscreen может быть чёрным. Композиция не яв
 report без Failed/NotRun и свежий smoke JSON с passed=true. Timestamped logs,
 receipts и inputs manifests связывают команды с конкретным содержимым копии.
 Отдельные smoke JSON сохраняются до следующего запуска; latest файлы — указатели.
+Editor tests требуют certificate успешной сборки с совпадающими native inputs и DLL;
+packaged smoke — certificate соответствующих variant, host inputs и package products.
+Изменённый Source или DLL требует новой сборки. Prepare не переиспользует уже
+очищенный run, compact не перезаписывает существующий архив: нужен новый каталог.
+Filesystem-регрессии инструментов: `python Tests/Acceptance/test_acceptance.py`
+(без запуска UE).
 
 Бюджет всех runs в F:/repositories/DIVE-validation — 20 GiB;
 компактных evidence — до 1 GiB, срок 14 дней. Матрицу выполнять последовательно.

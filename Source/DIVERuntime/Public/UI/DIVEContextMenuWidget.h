@@ -21,6 +21,7 @@ class UDIVEContextMenuActionButton : public UButton
 	GENERATED_BODY()
 
   public:
+	UPROPERTY(Transient)
 	TObjectPtr<UDIVEDeviceAction> Action = nullptr;
 	FName TargetKey = NAME_None;
 	FName BindingId = NAME_None;
@@ -64,7 +65,6 @@ class DIVERUNTIME_API UDIVEContextMenuWidget : public UUserWidget
 	FVector2D ClampPositionToViewport(const FVector2D &ScreenPosition) const;
 	FSlateFontInfo ResolveRowFont() const;
 	FSlateFontInfo ResolveSectionHeaderFont() const;
-	float GetEstimatedMenuHeight() const;
 	float GetSectionDividerHeight(const FText &Header) const;
 
 	UPROPERTY(Transient)
@@ -91,7 +91,7 @@ class DIVERUNTIME_API UDIVEContextMenuWidget : public UUserWidget
 	TArray<FDIVEContextMenuEntry> CachedEntries;
 
 	FDIVEContextMenuStyle CachedStyle;
-	/** Viewport pixels from GetMousePosition / pick вЂ” converted to slate only when applying the slot. */
+	/** Viewport pixels from GetMousePosition / pick; converted to slate only when applying the slot. */
 	FVector2D CachedScreenPosition = FVector2D::ZeroVector;
 	FVector2D LayoutViewport = FVector2D::ZeroVector;
 	bool bLayoutDirty = true;

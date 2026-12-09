@@ -42,13 +42,7 @@ void UDIVESessionChromeWidget::SetStyle(const FDIVESessionChromeStyle &InStyle)
 	ModeVerb->SetColorAndOpacity(CachedStyle.HintText);
 	ModeHint->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), CachedStyle.HintFontSize));
 	ModeHint->SetColorAndOpacity(CachedStyle.HintText);
-	TArray<FText> Hints;
-	if (!CachedStyle.ModeSwitchHint.IsEmpty())
-		Hints.Add(CachedStyle.ModeSwitchHint);
-	if (!CachedStyle.ExitHint.IsEmpty())
-		Hints.Add(CachedStyle.ExitHint);
-	ModeHint->SetText(FText::Join(FText::FromString(TEXT(" | ")), Hints));
-	ModeHint->SetVisibility(Hints.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	RefreshHints();
 	if (auto *ChromeSlot = Cast<UCanvasPanelSlot>(RootCanvas->GetChildAt(0)->Slot))
 		ChromeSlot->SetPosition(FVector2D(-CachedStyle.Margin, CachedStyle.Margin));
 	if (Feedback)
@@ -107,9 +101,21 @@ void UDIVESessionChromeWidget::RefreshVerb()
 		ModeVerb->SetText(Extra.IsEmpty() ? ResolveModeVerb(CachedMode) : Extra);
 		ModeVerb->SetVisibility(ESlateVisibility::HitTestInvisible);
 		ModeVerb->SetWrapTextAt(320.f);
-		if (ModeHint)
-			ModeHint->SetWrapTextAt(320.f);
 	}
+}
+
+void UDIVESessionChromeWidget::RefreshHints()
+{
+	if (!ModeHint)
+		return;
+	TArray<FText> Hints;
+	if (!CachedStyle.ModeSwitchHint.IsEmpty())
+		Hints.Add(CachedStyle.ModeSwitchHint);
+	if (!CachedStyle.ExitHint.IsEmpty())
+		Hints.Add(CachedStyle.ExitHint);
+	ModeHint->SetText(FText::Join(FText::FromString(TEXT(" | ")), Hints));
+	ModeHint->SetWrapTextAt(320.f);
+	ModeHint->SetVisibility(Hints.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 }
 
 void UDIVESessionChromeWidget::RebuildChrome()
@@ -160,12 +166,8 @@ void UDIVESessionChromeWidget::RebuildChrome()
 
 	ModeHint = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ModeHint"));
 	ModeHint->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), CachedStyle.HintFontSize));
-	const FText Hints =
-	    FText::Join(FText::FromString(TEXT(" | ")), TArray<FText>{CachedStyle.ModeSwitchHint, CachedStyle.ExitHint});
-	const bool bHasHint = !CachedStyle.ModeSwitchHint.IsEmpty() || !CachedStyle.ExitHint.IsEmpty();
-	ModeHint->SetText(Hints);
 	ModeHint->SetColorAndOpacity(CachedStyle.HintText);
-	ModeHint->SetVisibility(bHasHint ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	RefreshHints();
 
 	if (UVerticalBoxSlot *HintSlot = ContentBox->AddChildToVerticalBox(ModeHint))
 	{

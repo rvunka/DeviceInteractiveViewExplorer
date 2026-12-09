@@ -116,10 +116,8 @@ class DIVERUNTIME_API UDIVEOutlinerWidget : public UUserWidget
 	TObjectPtr<class UBorder> PanelBorder;
 
 	UPROPERTY(Transient) TObjectPtr<class USizeBox> PanelEnvelope;
-	UPROPERTY(Transient) TObjectPtr<class UScrollBox> PanelScroll;
 	UPROPERTY(Transient)
 	TObjectPtr<class UListView> RowList;
-	UPROPERTY(Transient) TArray<TObjectPtr<UDIVEOutlinerEntryData>> EntryData;
 
 	UPROPERTY(Transient)
 	TObjectPtr<class USizeBox> ListSize;

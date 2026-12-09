@@ -28,6 +28,7 @@
 #include "InputCoreTypes.h"
 #include "Layout/WidgetPath.h"
 #include "Styling/CoreStyle.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UI/SharedUmgStyle.h"
 #include "Widgets/Layout/Anchors.h"
 
@@ -93,7 +94,12 @@ void UDIVEOutlinerRowWidget::RefreshPresentation()
 	auto *Owner = OwnerWidget.Get();
 	if (!Owner || !Owner->CachedRows.IsValidIndex(RowIndex))
 		return;
-	const FDIVEOutlinerRow Row = Owner->CachedRows[RowIndex];
+	TStrongObjectPtr<UDIVEOutlinerRowWidget> KeepRowAlive(this);
+	TStrongObjectPtr<UDIVEOutlinerWidget> KeepOwnerAlive(Owner);
+	const int32 PresentedIndex = RowIndex;
+	const uint64 Revision = Owner->CachedOutlinerRevision;
+	const FGuid Epoch = Owner->CachedEpoch;
+	const FDIVEOutlinerRow Row = Owner->CachedRows[PresentedIndex];
 	bSectionHeader = Row.Kind == EDIVEOutlinerRowKind::SectionHeader;
 	if (RowSize)
 		RowSize->SetHeightOverride(bSectionHeader ? 28.f : Owner->CachedStyle.RowHeight);
@@ -103,11 +109,18 @@ void UDIVEOutlinerRowWidget::RefreshPresentation()
 		Label->SetFont(
 		    FCoreStyle::GetDefaultFontStyle(bSectionHeader ? TEXT("Bold") : TEXT("Regular"),
 		                                    bSectionHeader ? kOutlinerHeaderFontSize : Owner->CachedStyle.FontSize));
-	SetRowVisuals(Owner->ResolveRowLabel(Row),
-	              bSectionHeader ? FLinearColor(0.55f, 0.62f, 0.70f, 1.f) : Owner->ResolveRowTextColor(Row),
-	              !bSectionHeader && Owner->SelectedPrimitive.IsValid() &&
-	                  Row.Primitive == Owner->SelectedPrimitive.Get());
-	SetToolTipText(Owner->CachedRows[RowIndex].DisplayName);
+	const auto Session = Owner->Session;
+	const uint64 Generation = Session.IsValid() ? Session->GetSessionGeneration() : 0;
+	const FText RowLabelSnapshot = Owner->ResolveRowLabel(Row);
+	// Availability hooks may close/restart the session and release/reuse this row.
+	if (OwnerWidget.Get() != Owner || Owner->Session != Session || !Session.IsValid() ||
+	    Session->GetSessionGeneration() != Generation || RowIndex != PresentedIndex || Owner->CachedEpoch != Epoch ||
+	    Owner->CachedOutlinerRevision != Revision || !Owner->CachedRows.IsValidIndex(PresentedIndex))
+		return;
+	SetRowVisuals(
+	    RowLabelSnapshot, bSectionHeader ? FLinearColor(0.55f, 0.62f, 0.70f, 1.f) : Owner->ResolveRowTextColor(Row),
+	    !bSectionHeader && Owner->SelectedPrimitive.IsValid() && Row.Primitive == Owner->SelectedPrimitive.Get());
+	SetToolTipText(Row.DisplayName);
 }
 
 void UDIVEOutlinerRowWidget::NativeOnEntryReleased()
@@ -339,7 +352,8 @@ void UDIVEOutlinerWidget::NativeOnInitialized()
 
 	PanelEnvelope = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("OutlinerViewportBounds"));
 	PanelEnvelope->SetClipping(EWidgetClipping::ClipToBounds);
-	PanelScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("OutlinerViewportScroll"));
+	auto *PanelScroll =
+	    WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("OutlinerViewportScroll"));
 	PanelScroll->AddChild(PanelFrame);
 	PanelEnvelope->SetContent(PanelScroll);
 	if (UCanvasPanelSlot *PanelSlot = RootCanvas->AddChildToCanvas(PanelEnvelope))
@@ -494,7 +508,6 @@ void UDIVEOutlinerWidget::RebuildList()
 		return;
 	TArray<UObject *> Items;
 	TSet<FGuid> Live;
-	EntryData.Reset();
 	bool SelectionStillListed = false;
 	for (int32 Index = 0; Index < CachedRows.Num(); ++Index)
 	{
@@ -513,7 +526,6 @@ void UDIVEOutlinerWidget::RebuildList()
 		}
 		Data->Owner = this;
 		Data->Index = Index;
-		EntryData.Add(Data);
 		SelectionStillListed |= SelectedPrimitive.IsValid() && Row.Primitive == SelectedPrimitive.Get();
 		if (MatchesFilter(Row))
 			Items.Add(Data);
@@ -537,7 +549,7 @@ void UDIVEOutlinerWidget::RefreshVisibleRows(const TSet<FGuid> *Changed)
 {
 	if (!RowList)
 		return;
-	for (auto *Widget : RowList->GetDisplayedEntryWidgets())
+	for (auto *Widget : TArray<UUserWidget *>(RowList->GetDisplayedEntryWidgets()))
 		if (auto *Row = Cast<UDIVEOutlinerRowWidget>(Widget))
 		{
 			// A topology publication may change the index while retaining this item's identity.
@@ -703,16 +715,18 @@ void UDIVEOutlinerWidget::SelectRow(const int32 RowIndex, bool bFocus)
 	const EDIVEOutlinerPartStatus Status = Row.Status;
 	const FDIVEFocusTarget PickTarget = FDIVEFocusTarget::FromPrimitive(Row.Primitive, PartId);
 
+	const uint64 Generation = ActiveSession->GetSessionGeneration();
 	const auto Previous = SelectedPrimitive;
 	SelectedPrimitive = Row.Primitive;
-	for (auto *Widget : RowList->GetDisplayedEntryWidgets())
+	for (auto *Widget : TArray<UUserWidget *>(RowList->GetDisplayedEntryWidgets()))
 		if (auto *Visible = Cast<UDIVEOutlinerRowWidget>(Widget))
 			if (CachedRows.IsValidIndex(Visible->RowIndex) &&
 			    (CachedRows[Visible->RowIndex].Primitive == Previous.Get() ||
 			     CachedRows[Visible->RowIndex].Primitive == SelectedPrimitive.Get()))
 				Visible->RefreshPresentation();
 
-	if (!bFocus || bStashed || Status == EDIVEOutlinerPartStatus::Demounted)
+	if (Session.Get() != ActiveSession || ActiveSession->GetSessionGeneration() != Generation || !bFocus || bStashed ||
+	    Status == EDIVEOutlinerPartStatus::Demounted)
 	{
 		return;
 	}
@@ -729,6 +743,7 @@ bool UDIVEOutlinerWidget::CanInstallStashedRow(const FDIVEFocusTarget &PickTarge
 		return false;
 	}
 
+	const uint64 Generation = ActiveSession->GetSessionGeneration();
 	TArray<const FDIVEActionBinding *> Matched;
 	Inspectable->GatherMatchingBindings(PickTarget, Matched);
 	for (const FDIVEActionBinding *Binding : Matched)
@@ -748,9 +763,12 @@ bool UDIVEOutlinerWidget::CanInstallStashedRow(const FDIVEFocusTarget &PickTarge
 
 			const FDIVEActionContext Context = Inspectable->MakeActionContext(
 			    PickTarget, PickTarget.Primitive->GetFName(), FVector2D::ZeroVector, FHitResult(), Binding->BindingId);
-			if (Inspectable->GetActionExecutor()->EvaluateCanExecute(
-			        Install, Context, Inspectable->GetWorld(),
-			        Session.IsValid() ? Session->GetActionHost(Inspectable) : FDIVEActionHostHandle()))
+			const bool bCanExecute = Inspectable->GetActionExecutor()->EvaluateCanExecute(
+			    Install, Context, Inspectable->GetWorld(), ActiveSession->GetActionHost(Inspectable));
+			if (Session.Get() != ActiveSession || ActiveSession->GetSessionGeneration() != Generation ||
+			    ActiveSession->GetActiveInspectable() != Inspectable)
+				return false;
+			if (bCanExecute)
 			{
 				return true;
 			}

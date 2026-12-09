@@ -648,4 +648,67 @@ bool FDIVEMenuFocusRefreshTest::RunTest(const FString &)
 	ADD_LATENT_AUTOMATION_COMMAND(FDIVEMenuFocusRefreshCommand(this));
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEOutlinerAvailabilityTeardownTest, "DIVE.UI.OutlinerAvailabilityTeardown",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVEOutlinerAvailabilityTeardownTest::RunTest(const FString &)
+{
+	for (bool Restart : {false, true})
+	{
+		FPresentationFixture F;
+		if (!TestTrue(TEXT("Monitor starts"), F.Session && F.Session->IsSessionActive()))
+			return false;
+		auto *Demount = NewObject<UDIVEDemountPartAction>(F.Device);
+		Demount->Disposition = EDIVEPartDisposition::Stash;
+		F.Session->EndSession();
+		F.Device->UnregisterDevice();
+		F.Device->Bindings[0].Actions = {Demount, NewObject<UDIVEInstallPartAction>(F.Device)};
+		TestEqual(TEXT("Register stash test operation"), F.Device->RegisterDevice(), EDIVEActionReason::None);
+		TestTrue(TEXT("Restart monitor for stash profile"), F.Device->RequestInspection(F.PC, FDIVESessionParams()));
+		auto Context =
+		    F.Device->MakeActionContext(FDIVEFocusTarget::FromPrimitive(F.Part, NAME_None), F.Part->GetFName(),
+		                                FVector2D::ZeroVector, FHitResult(), F.Device->Bindings[0].BindingId);
+		auto *Executor = F.Device->GetActionExecutor();
+		const auto Result = Executor->Submit(
+		    Executor->PrepareInvocation(F.World, F.Session->GetActionHost(F.Device), Demount, Context));
+		TestEqual(TEXT("Stash operation completes"), Result.Status, EDIVEActionStatus::Completed);
+		TArray<FDIVEOutlinerRow> StashRows;
+		DIVEDisassembly::BuildOutlinerRows(F.Device, F.Actor, StashRows);
+		const auto *Stashed = StashRows.FindByPredicate([&](const auto &Row) { return Row.Primitive == F.Part; });
+		TestTrue(TEXT("Part has actual Stash state"), Stashed && Stashed->bStashed);
+		auto *Install =
+		    F.Device->FindActionInstance(UDIVEInstallPartAction::StaticClass(), F.Device->Bindings[0].BindingId);
+		if (!TestNotNull(TEXT("Registered Install definition"), Install))
+			return false;
+		auto *Condition = NewObject<UDIVETestCallbackCondition>(Install);
+		Install->Condition = Condition;
+		TStrongObjectPtr<UDIVETestActionScenario> Scenario(NewObject<UDIVETestActionScenario>());
+		Condition->Scenario = Scenario.Get();
+		int32 Calls = 0;
+		Scenario->DuringCondition = [&] {
+			++Calls;
+			F.Session->EndSession();
+			if (Restart)
+				F.Device->RequestInspection(F.PC, FDIVESessionParams());
+		};
+		auto *UI = F.Presenter->OutlinerWidget.Get();
+		UI->RefreshRows();
+		auto *List = Cast<UListView>(UI->GetWidgetFromName(TEXT("OutlinerRows")));
+		const auto Items = List->GetListItems();
+		for (auto *Item : Items)
+			if (auto *Data = Cast<UDIVEOutlinerEntryData>(Item))
+			{
+				auto *Row = CreateWidget<UDIVEOutlinerRowWidget>(F.PC);
+				Row->OwnerWidget = Data->Owner;
+				Row->RowIndex = Data->Index;
+				Row->RefreshPresentation();
+				if (Calls)
+					break;
+			}
+		TestEqual(TEXT("Availability callback executed once"), Calls, 1);
+		TestEqual(TEXT("Presentation respects callback session lifetime"), F.Session->IsSessionActive(), Restart);
+		Scenario->DuringCondition = nullptr;
+	}
+	return true;
+}
 #endif
