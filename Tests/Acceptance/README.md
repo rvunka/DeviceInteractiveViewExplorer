@@ -51,7 +51,7 @@ KDP inputs дописываются в receipt отдельно от inputs из
 `python Tests/Acceptance/compact.py --output <run>` сохраняет reports, receipts,
 снимки исходников fixtures/dependencies и проверяет CRC/SHA-256 каждого файла архива.
 После сохранения инструмента в Git и успешной проверки архива разрешена явная
-`acceptance.py clean`. KDP-Cooked очищается отдельно после сохранения результата;
+`acceptance.py clean`. Операция clean также удаляет KDP-Cooked и требует совпадения архива с проверенным receipt;
 запуск compact или clean сам по себе не означает успешную приёмку.
 
 Полная последовательная матрица: `python Tests/Acceptance/matrix.py --output <run>`.

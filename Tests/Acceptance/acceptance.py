@@ -209,7 +209,14 @@ def main():
         # Only generated directories inside this explicitly bounded acceptance run.
         if not (output / "inputs.json").is_file():
             raise SystemExit("Missing acceptance ownership receipt")
-        for path in [output / "Host", *output.glob("Package-*")]:
+        evidence_path = output / "compact-evidence.receipt.json"
+        if not evidence_path.is_file():
+            raise SystemExit("Preserve and verify compact evidence before cleanup")
+        evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+        archive = output / "compact-evidence.zip"
+        if not archive.is_file() or hashlib.sha256(archive.read_bytes()).hexdigest() != evidence.get("sha256"):
+            raise SystemExit("Compact evidence archive differs from verified receipt")
+        for path in [output / "Host", *output.glob("Package-*"), output / "KDP-Cooked"]:
             resolved = path.resolve()
             if not resolved.is_relative_to(output) or resolved == output or path.is_symlink():
                 raise SystemExit("Unsafe generated cleanup target")
