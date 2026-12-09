@@ -29,6 +29,7 @@ def main():
         subprocess.run([sys.executable, str(runner), *arguments, "--output", str(output)], check=True)
     progress = output / "final-matrix-progress.json"
     completed = json.loads(progress.read_text(encoding="utf-8"))["completed"] if args.resume and progress.exists() else []
+    write_json(progress, {"completed": completed, "complete": False})
     for variant in ("on", "off", "absent"):
         if all({"variant": variant, "configuration": config} in completed for config in ("Development", "Shipping")):
             continue
