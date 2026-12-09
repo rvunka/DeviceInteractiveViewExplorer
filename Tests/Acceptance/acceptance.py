@@ -67,7 +67,7 @@ def prepare(output, variant):
                                        "retention_days": 14, "budget_bytes": 20 * GIB})
 
 
-def run(output, label, command):
+def run(output, label, command, additional_inputs=None):
     check_budget(output)
     output.mkdir(parents=True, exist_ok=True)
     start = time.time()
@@ -76,6 +76,8 @@ def run(output, label, command):
     input_path = output / f"inputs-{label}-{stamp}.json"
     manifest = json.loads((output / "inputs.json").read_text(encoding="utf-8"))
     manifest["host_inputs"] = inputs(output / "Host")
+    if additional_inputs:
+        manifest.update(additional_inputs)
     write_json(input_path, manifest)
     input_hash = hashlib.sha256(input_path.read_bytes()).hexdigest()
     with log_path.open("wb") as log:

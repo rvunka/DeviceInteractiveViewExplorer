@@ -39,3 +39,17 @@ receipts и inputs manifests связывают команды с конкрет
 очистить собственные generated Host/Package-* явной операцией `clean`.
 Она требует ownership receipt и проверяет границы пути. Исходники инструментов,
 рабочие плагины и пользовательский Content очисткой не затрагиваются.
+
+Проверки KDP выполняются тем же каталогом результатов:
+`python Tests/Acceptance/kdp.py build|test|pie|audit|cook --output <run>`.
+`test` запускает runtime corpus и реальный Blueprint Pawn input-stack;
+`pie` — отдельную Editor PIE-сессию с Editor-placed Pawn и проверкой дублирования provider;
+`audit` читает и компилирует затронутые assets без сохранения;
+`cook` пишет Map_KDP в `<run>/KDP-Cooked`. Проектный Content не мигрируется.
+KDP inputs дописываются в receipt отдельно от inputs изолированного host.
+
+`python Tests/Acceptance/compact.py --output <run>` сохраняет reports, receipts,
+снимки исходников fixtures/dependencies и проверяет CRC/SHA-256 каждого файла архива.
+После сохранения инструмента в Git и успешной проверки архива разрешена явная
+`acceptance.py clean`. KDP-Cooked очищается отдельно после сохранения результата;
+запуск compact или clean сам по себе не означает успешную приёмку.
