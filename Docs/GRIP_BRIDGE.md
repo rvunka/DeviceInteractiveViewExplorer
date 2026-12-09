@@ -61,8 +61,9 @@ Prepare валидирует local owner, Rig/Hand, simulating target, исхо�
 ray и hold depth, не из повторно угаданной camera.
 
 Opaque DriveHandle адресует provider-bound generation. Соответствующая закрытая
-runtime-запись содержит weak Rig/Hand/target, slot, lease token, grab generation и
-terminal state; наружу GRIP-типы не выходят. Трансформ передаётся только через FeedSlotDrive.
+runtime-запись содержит weak Rig/Hand/target, полный opaque FGRIPDriveLease, grab
+generation и terminal state; наружу GRIP-типы не выходят. Lease хранится только в
+закрытом CPP backend state и передаётся в Feed/Release без реконструкции из SlotId/Token. Трансформ передаётся только через FeedSlotDrive.
 Результат проверяется каждый раз. Прямой SetHandWorldTransform как fallback запрещён.
 Прежний handle не используется для заново найденной Hand.
 
@@ -72,8 +73,10 @@ generation захвата. Normal End с действующим ownership осв
 позу/скорость тела. Cancel не телепортирует физический объект в исходное положение.
 
 При LeaseLost provider прекращает Feed, закрывает DIVE gesture и свои input tokens.
-Если slot принадлежит другому driver, Hand/grab не изменяются: ownership передан
-преемнику. Если lease отсутствует и подтверждено, что Hand всё ещё держит созданный
+Если slot принадлежит другому driver, Hand/grab не изменяются: передача transform
+lease сама по себе не передаёт физический grab. Part reservation удерживается до
+подтверждённого внешнего Release либо явного TransferDrive с передачей reservation
+и grab generation преемнику. Если lease отсутствует и подтверждено, что Hand всё ещё держит созданный
 этим handle grab той же generation/цели, provider освобождает только этот grab.
 Неизвестное владение не даёт права вызывать чужой Release/EndManualRotate.
 Это обязательная политика handoff, не безусловный поздний EndPawnPhysicalDrive.

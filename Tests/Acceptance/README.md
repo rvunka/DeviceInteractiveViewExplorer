@@ -7,7 +7,7 @@
 обновлённого DIVE выполнить `sync`; `sync-fixture` обновляет только host,
 сохраняя выбранный baseline Source. Передавать выбранный `--variant` также build/package.
 
-Порядок: `build`, `test --prefix DIVE.+DIVEAcceptance.GenerateFixtures+DIVEBaseline.UI.`,
+Порядок: `build`, `test --prefix DIVE.+DIVEAcceptance.+DIVEBaseline.UI.`,
 `package --configuration Development`, `smoke --configuration Development`;
 повторить package/smoke с `Shipping`. `build --game --configuration Shipping`
 проверяет Game target отдельно. `editor-smoke` ускоряет диагностику runtime-сценария,
@@ -36,7 +36,7 @@ receipts и inputs manifests связывают команды с конкрет
 Бюджет всех runs в F:/repositories/DIVE-validation — 20 GiB;
 компактных evidence — до 1 GiB, срок 14 дней. Матрицу выполнять последовательно.
 После проверки сохранения компактных результатов и фиксации инструментов в Git
-очистить собственные generated Host/Package-* явной операцией `clean`.
+очистить собственные Host, Package-Development/Shipping и KDP-Cooked операцией `clean`.
 Она требует ownership receipt и проверяет границы пути. Исходники инструментов,
 рабочие плагины и пользовательский Content очисткой не затрагиваются.
 

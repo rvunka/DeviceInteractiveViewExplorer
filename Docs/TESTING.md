@@ -1,13 +1,22 @@
 # Проверки DIVE
 
-После блока 5 выполнена отдельная гигиена 23.11.2026. Текущий проверенный Source,
-повторённые проверки и границы — [IMPLEMENTATION](IMPLEMENTATION.md#гигиена-после-блока-5--23112026).
-Manifest находится в `Saved/DIVE-Hygiene-2026-11-23-01a1f4c8/hygiene-verification.json`.
-Артефакты блока 5 ниже сохранены как исторический срез, а не как единственное
-доказательство последующих изменений.
+Текущие инструменты — [Tests/Acceptance](../Tests/Acceptance/README.md): source-copy host,
+Editor corpus, optional backend matrix, persisted BP/cook/packaged runtime, UI hit-test/DPI,
+настоящая Editor PIE и read-only content audit KDP. Финальный код этапа — `b40340a`;
+матрица, KDP/PIE/audit/cook и CPU workload завершены с указанными ограничениями. Точный статус и оставшиеся проверки ведутся только в
+[IMPLEMENTATION](IMPLEMENTATION.md#реализация-продолжения-блока-5--09122026).
+Source/наличие теста и прежний PASS не заменяют report соответствующего среза.
+
+После очистки KDP/Saved 08.12.2026 manifests, отчёты, архивы и Saved-only acceptance
+hosts по путям ниже недоступны. Результаты 20–23.11 — исторические сведения;
+наличие тестов в Source не подтверждает их новый прогон. Что сохранено в Git и
+что нужно восстановить для полной повторной проверки —
+[IMPLEMENTATION](IMPLEMENTATION.md#доступность-доказательств--08122026).
+Гигиена 23.11 и границы прежних прогонов описаны в
+[IMPLEMENTATION](IMPLEMENTATION.md#гигиена-после-блока-5--23112026).
 
 Блок 5 проверяется отдельно от исторических runtime/cleanup-прогонов ниже.
-Рабочие отчёты — `Saved/DIVE-Stage5-2026-11-23-01a1f4c8/` в KDP;
+Прежнее расположение утраченных отчётов — `Saved/DIVE-Stage5-2026-11-23-01a1f4c8/` в KDP;
 состояние и незакрытые проверки — [IMPLEMENTATION](IMPLEMENTATION.md).
 `FormattedKDPReport` включает 63 теста без Fail/NotRun. `EditorPIEReport` проверяет
 общий authoring pipeline и настоящую PIE-сессию с проектным Blueprint Pawn:

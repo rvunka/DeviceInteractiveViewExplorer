@@ -36,6 +36,8 @@ Runtime-проход 22.11.2026 реализовал compiled execution/topology
 controls и aggregate Install, LocalPlayer session/presenter и внутренний GRIP ownership.
 Чистка 23.11.2026 закрыла callback reentry в provider/input lease/Slate path и убрала
 неиспользуемое внутреннее состояние. Выполненные сборки/Automation связаны со source snapshot в IMPLEMENTATION/TESTING.
-Эталон целиком не объявлен завершённым: Preview, пользовательская Content migration,
-полная optional матрица, cook/packaged, Editor/PIE/VR и benchmarks остаются обязательной
-выпускной приёмкой. Наличие кода или procedural fixtures не сертифицирует все assets KDP.
+Код UI/invalidation этапа 09.12 и сохраняемый acceptance harness находятся в Source и
+Tests/Acceptance. Выполненные проверки и незакрытая приёмка — только в
+[IMPLEMENTATION](Docs/IMPLEMENTATION.md). Наличие кода или procedural fixtures не
+сертифицирует все assets KDP; окончательная приёмка удобства и физического VR остаётся
+за владельцем.
