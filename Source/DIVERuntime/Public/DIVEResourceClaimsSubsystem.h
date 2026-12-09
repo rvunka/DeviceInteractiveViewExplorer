@@ -19,6 +19,12 @@ class DIVERUNTIME_API UDIVEResourceClaimsSubsystem : public UWorldSubsystem
 	bool CanAcquire(const FDIVEResourceClaimRequest &Request, const UObject *Owner = nullptr) const;
 	bool TryAcquire(const FDIVEResourceClaimRequest &Request, UObject *Owner);
 	void Release(UObject *Owner);
+	uint64 GetRevision()
+	{
+		if (IsInGameThread())
+			Compact();
+		return Revision;
+	}
 
   private:
 	struct FDeviceOwners
@@ -29,5 +35,6 @@ class DIVERUNTIME_API UDIVEResourceClaimsSubsystem : public UWorldSubsystem
 	TMap<FGuid, FDeviceOwners> Devices;
 	TMap<FString, TWeakObjectPtr<UObject>> Keys;
 	TMap<TWeakObjectPtr<UObject>, FDIVEResourceClaimRequest> Requests;
+	uint64 Revision = 0;
 	void Compact();
 };

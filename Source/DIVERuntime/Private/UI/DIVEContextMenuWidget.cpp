@@ -14,6 +14,8 @@
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
+#include "Components/ScrollBox.h"
+#include "UI/DIVEPresentationText.h"
 #include "Components/VerticalBoxSlot.h"
 #include "DIVEDeviceAction.h"
 #include "InputCoreTypes.h"
@@ -137,7 +139,9 @@ void UDIVEContextMenuWidget::NativeOnInitialized()
 	PanelBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("PanelBorder"));
 	PanelSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("PanelSize"));
 	EntryList = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("EntryList"));
-	PanelSize->AddChild(EntryList);
+	EntryScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("EntryScroll"));
+	EntryScroll->AddChild(EntryList);
+	PanelSize->AddChild(EntryScroll);
 	PanelBorder->AddChild(PanelSize);
 	OuterFrame->AddChild(PanelBorder);
 
@@ -213,6 +217,21 @@ void UDIVEContextMenuWidget::ApplyMenuSlotPosition()
 		return;
 	}
 
+	const FVector2D Size = DIVEPlayerViewport::Get(GetOwningPlayer()).Size / GetViewportScaleSafe(this);
+	if (PanelSize && (bLayoutDirty || !LayoutViewport.Equals(Size)))
+	{
+		LayoutViewport = Size;
+		bLayoutDirty = false;
+		PanelSize->SetWidthOverride(
+		    FMath::Max(1.f, FMath::Min(CachedStyle.MenuWidth, Size.X - 12.f - CachedStyle.PanelPadding * 2.f - 2.f)));
+		PanelSize->SetMaxDesiredHeight(FMath::Max(1.f, Size.Y - 12.f - CachedStyle.PanelPadding * 2.f - 2.f));
+		for (const auto &Label : ReasonLabels)
+			if (Label)
+				Label->SetWrapTextAt(FMath::Max(
+				    1.f, FMath::Min(CachedStyle.MenuWidth, Size.X - 12.f - CachedStyle.PanelPadding * 2.f - 2.f) -
+				             CachedStyle.RowHorizontalPadding * 2.f));
+		ForceLayoutPrepass();
+	}
 	const float ViewportScale = GetViewportScaleSafe(this);
 	const FVector2D SlatePosition = ClampPositionToViewport(
 	    PixelToSlate(CachedScreenPosition - DIVEPlayerViewport::Get(GetOwningPlayer()).Origin, ViewportScale));
@@ -223,19 +242,56 @@ void UDIVEContextMenuWidget::ApplyMenuSlotPosition()
 void UDIVEContextMenuWidget::SetStyle(const FDIVEContextMenuStyle &InStyle)
 {
 	CachedStyle = InStyle;
+	bLayoutDirty = true;
 	RebuildList();
 }
 
 void UDIVEContextMenuWidget::SetEntries(const TArray<FDIVEContextMenuEntry> &Entries)
 {
+	const float Offset = EntryScroll ? EntryScroll->GetScrollOffset() : 0.f;
+	UDIVEDeviceAction *FocusedAction = nullptr;
+	FName FocusedTarget, FocusedBinding;
+	bool HadEntryFocus = false;
+	TArray<UWidget *> Widgets;
+	if (WidgetTree)
+		WidgetTree->GetAllWidgets(Widgets);
+	for (auto *Widget : Widgets)
+		if (auto *Button = Cast<UDIVEContextMenuActionButton>(Widget);
+		    Button && Button->HasUserFocus(GetOwningPlayer()))
+		{
+			HadEntryFocus = true;
+			FocusedAction = Button->Action;
+			FocusedTarget = Button->TargetKey;
+			FocusedBinding = Button->BindingId;
+			break;
+		}
 	CachedEntries = Entries;
+	bLayoutDirty = true;
 	RebuildList();
+	if (EntryScroll)
+		EntryScroll->SetScrollOffset(Offset);
+	if (HadEntryFocus)
+	{
+		Widgets.Reset();
+		WidgetTree->GetAllWidgets(Widgets);
+		for (auto *Widget : Widgets)
+			if (auto *Button = Cast<UDIVEContextMenuActionButton>(Widget);
+			    Button && Button->GetIsEnabled() && Button->Action == FocusedAction &&
+			    Button->TargetKey == FocusedTarget && Button->BindingId == FocusedBinding)
+			{
+				Button->SetUserFocus(GetOwningPlayer());
+				return;
+			}
+		// The focused operation disappeared or became disabled; retain menu ownership.
+		SetUserFocus(GetOwningPlayer());
+	}
 }
 
 void UDIVEContextMenuWidget::SetScreenPosition(const FVector2D &InScreenPosition)
 {
 	CachedScreenPosition = InScreenPosition;
 	UpdateDismissCaptureSize();
+	ForceLayoutPrepass();
 	ApplyMenuSlotPosition();
 }
 
@@ -267,7 +323,7 @@ float UDIVEContextMenuWidget::GetEstimatedMenuHeight() const
 		}
 		else
 		{
-			Height += RowHeight;
+			Height += RowHeight * (!Entry.bEnabled && Entry.Reason != EDIVEActionReason::None ? 2.f : 1.f);
 		}
 	}
 
@@ -280,8 +336,8 @@ FVector2D UDIVEContextMenuWidget::ClampPositionToViewport(const FVector2D &Slate
 	const FVector2D ViewportSlate = PixelToSlate(DIVEPlayerViewport::Get(GetOwningPlayer()).Size, ViewportScale);
 
 	const float Margin = 6.f;
-	const float EstimatedWidth = CachedStyle.MenuWidth + CachedStyle.PanelPadding * 2.f + 2.f;
-	const float EstimatedHeight = GetEstimatedMenuHeight();
+	const float EstimatedWidth = OuterFrame ? OuterFrame->GetDesiredSize().X : CachedStyle.MenuWidth;
+	const float EstimatedHeight = OuterFrame ? OuterFrame->GetDesiredSize().Y : GetEstimatedMenuHeight();
 
 	const float MaxX = FMath::Max(Margin, ViewportSlate.X - EstimatedWidth - Margin);
 	const float MaxY = FMath::Max(Margin, ViewportSlate.Y - EstimatedHeight - Margin);
@@ -330,7 +386,6 @@ void UDIVEContextMenuWidget::AddSectionDivider(const FText &Header)
 	USizeBox *DividerSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	DividerSize->SetHeightOverride(TotalHeight);
 	DividerSize->SetMinDesiredHeight(TotalHeight);
-	DividerSize->SetWidthOverride(CachedStyle.MenuWidth);
 
 	UVerticalBox *Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 
@@ -397,11 +452,7 @@ void UDIVEContextMenuWidget::AddActionRow(const FDIVEContextMenuEntry &Entry, co
 	}
 
 	USizeBox *RowSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	const float ViewportScale = GetViewportScaleSafe(this);
-	const float RowHeight = SnapSlateUnitsToPhysicalPixel(CachedStyle.RowHeight, ViewportScale);
-	RowSize->SetHeightOverride(RowHeight);
-	RowSize->SetMinDesiredHeight(RowHeight);
-	RowSize->SetWidthOverride(CachedStyle.MenuWidth);
+	RowSize->SetMinDesiredHeight(CachedStyle.RowHeight);
 
 	UDIVEContextMenuActionButton *RowButton =
 	    WidgetTree->ConstructWidget<UDIVEContextMenuActionButton>(UDIVEContextMenuActionButton::StaticClass());
@@ -413,12 +464,32 @@ void UDIVEContextMenuWidget::AddActionRow(const FDIVEContextMenuEntry &Entry, co
 	RowButton->OwnerWidget = this;
 
 	UTextBlock *Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+	const FText Reason = DIVEPresentationText::Reason(Entry.Reason);
+	const FText Text =
+	    !Entry.bEnabled && !Reason.IsEmpty()
+	        ? FText::Format(NSLOCTEXT("DIVE", "DisabledActionRow", "{0}\n{1}"), Entry.DisplayName, Reason)
+	        : FormatRowLabel(Entry.DisplayName, Entry.bChecked);
 	Label->SetText(FormatRowLabel(Entry.DisplayName, Entry.bChecked));
+	Label->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+	RowSize->SetToolTipText(Text);
 	Label->SetFont(RowFont);
 	Label->SetJustification(ETextJustify::Left);
 	Label->SetColorAndOpacity(FSlateColor(Entry.bEnabled ? CachedStyle.RowText : CachedStyle.RowDisabledText));
 	RowButton->SetContent(Label);
-	RowSize->SetContent(RowButton);
+	UVerticalBox *RowContent = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	RowContent->AddChildToVerticalBox(RowButton);
+	if (!Entry.bEnabled && !Reason.IsEmpty())
+	{
+		UTextBlock *Explanation = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+		Explanation->SetText(Reason);
+		Explanation->SetFont(RowFont);
+		Explanation->SetColorAndOpacity(CachedStyle.RowText * FLinearColor(0.85f, 0.85f, 0.85f, 1.f));
+		Explanation->SetWrapTextAt(FMath::Max(1.f, CachedStyle.MenuWidth - CachedStyle.RowHorizontalPadding * 2.f));
+		ReasonLabels.Add(Explanation);
+		RowContent->AddChildToVerticalBox(Explanation)
+		    ->SetPadding(FMargin(CachedStyle.RowHorizontalPadding, 0.f, CachedStyle.RowHorizontalPadding, 4.f));
+	}
+	RowSize->SetContent(RowContent);
 
 	if (Entry.bEnabled)
 	{
@@ -446,6 +517,7 @@ void UDIVEContextMenuWidget::RebuildList()
 	PanelBorder->SetBrushColor(CachedStyle.PanelBackground);
 
 	EntryList->ClearChildren();
+	ReasonLabels.Reset();
 
 	const FSlateFontInfo RowFont = ResolveRowFont();
 	const FButtonStyle RowButtonStyle = MakeRowButtonStyle(CachedStyle);
@@ -468,5 +540,12 @@ void UDIVEContextMenuWidget::RebuildList()
 	}
 
 	UpdateDismissCaptureSize();
+	ForceLayoutPrepass();
+	ApplyMenuSlotPosition();
+}
+
+void UDIVEContextMenuWidget::NativeTick(const FGeometry &Geometry, float DeltaTime)
+{
+	Super::NativeTick(Geometry, DeltaTime);
 	ApplyMenuSlotPosition();
 }

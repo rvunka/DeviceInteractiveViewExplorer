@@ -46,6 +46,9 @@ struct DIVERUNTIME_API FDIVEOutlinerRow
 	GENERATED_BODY()
 
 	UPROPERTY(BlueprintReadOnly, Category = "DIVE")
+	FGuid PartId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "DIVE")
 	EDIVEOutlinerRowKind Kind = EDIVEOutlinerRowKind::Primitive;
 
 	UPROPERTY(BlueprintReadOnly, Category = "DIVE")
@@ -162,4 +165,6 @@ DIVERUNTIME_API UPrimitiveComponent *ResolveDriveTarget(const UDIVEInspectableCo
  */
 DIVERUNTIME_API void BuildOutlinerRows(const UDIVEInspectableComponent *Inspectable, AActor *DeviceHost,
                                        TArray<FDIVEOutlinerRow> &OutRows);
+/** Refresh one existing row without traversing the device or changing list membership. */
+DIVERUNTIME_API bool RefreshOutlinerRow(const UDIVEInspectableComponent *Inspectable, FDIVEOutlinerRow &Row);
 } // namespace DIVEDisassembly

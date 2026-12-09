@@ -76,7 +76,7 @@ bool UDIVEDeviceRuntimeState::InstallPart(UPrimitiveComponent *Root)
 			Control->RelativeTransform = Pair.Value.RelativeToParent;
 		}
 	Record->bDemounted = false;
-	NotifyStateChanged();
+	NotifyStateChanged(Root, true);
 	return true;
 }
 
@@ -122,7 +122,7 @@ void FDrivenRestStore::CommitAngle(const UPrimitiveComponent *Target, const floa
 	if (FDrivenPrimitiveRest *Found = Find(Target))
 	{
 		if (Found->CommittedAngleDegrees != AngleDegrees && Owner.IsValid())
-			Owner->NotifyStateChanged();
+			Owner->NotifyStateChanged(Target);
 		Found->CommittedAngleDegrees = AngleDegrees;
 	}
 }
@@ -132,7 +132,7 @@ void FDrivenRestStore::CommitTurns(const UPrimitiveComponent *Target, const floa
 	if (FDrivenPrimitiveRest *Found = Find(Target))
 	{
 		if (Found->CommittedTurns != Turns && Owner.IsValid())
-			Owner->NotifyStateChanged();
+			Owner->NotifyStateChanged(Target);
 		Found->CommittedTurns = Turns;
 	}
 }
@@ -173,7 +173,7 @@ bool UDIVEDeviceRuntimeState::PublishTopology(FDIVECompiledDeviceTopology &&Cand
 	bRegistered = true;
 	bTopologyDirty = false;
 	++TopologyRevision;
-	++PresentationRevision;
+	NotifyPresentationChanged();
 	return true;
 }
 void UDIVEDeviceRuntimeState::UnregisterDevice()
@@ -193,7 +193,7 @@ void UDIVEDeviceRuntimeState::UnregisterDevice()
 	NextExecutionSequence = 0;
 	++TopologyRevision;
 	++StateRevision;
-	++PresentationRevision;
+	NotifyPresentationChanged();
 }
 bool UDIVEDeviceRuntimeState::IsPartSeated(const UPrimitiveComponent *Member) const
 {
@@ -231,5 +231,51 @@ bool UDIVEDeviceRuntimeState::ValidateProjection(const UPrimitiveComponent *Targ
 		for (const auto &Entry : Topology.Components)
 			if (!Check(Entry))
 				return false;
+	return true;
+}
+
+void UDIVEDeviceRuntimeState::NotifyPresentationChanged(const UPrimitiveComponent *Member, bool bStructureChanged)
+{
+	FPresentationChange Change;
+	Change.Revision = ++PresentationRevision;
+	Change.bStructureChanged = bStructureChanged;
+	const auto *Part = Member ? Topology.FindPart(Member) : nullptr;
+	Change.bFull = !Part;
+	if (Part)
+	{
+		Change.Parts.Add(Part->Id);
+		// A holder changes the availability/status of every transitive held-by ancestor.
+		TArray<FGuid> Pending = Part->HeldBy;
+		for (int32 I = 0; I < Pending.Num(); ++I)
+			if (!Change.Parts.Contains(Pending[I]))
+			{
+				Change.Parts.Add(Pending[I]);
+				if (const auto *Index = Topology.PartById.Find(Pending[I]))
+					Pending.Append(Topology.Parts[*Index].HeldBy);
+			}
+	}
+	if (PresentationChanges.Num() == 64)
+		PresentationChanges.RemoveAt(0);
+	PresentationChanges.Add(MoveTemp(Change));
+}
+void UDIVEDeviceRuntimeState::NotifyStateChanged(const UPrimitiveComponent *Member, bool bStructureChanged)
+{
+	++StateRevision;
+	NotifyPresentationChanged(Member, bStructureChanged);
+}
+bool UDIVEDeviceRuntimeState::ReadPresentationChanges(uint64 Since, TSet<FGuid> &Parts, bool &bStructureChanged) const
+{
+	Parts.Reset();
+	bStructureChanged = false;
+	if (Since > PresentationRevision || (PresentationChanges.Num() && Since + 1 < PresentationChanges[0].Revision))
+		return false;
+	for (const auto &Change : PresentationChanges)
+		if (Change.Revision > Since)
+		{
+			if (Change.bFull)
+				return false;
+			Parts.Append(Change.Parts);
+			bStructureChanged |= Change.bStructureChanged;
+		}
 	return true;
 }

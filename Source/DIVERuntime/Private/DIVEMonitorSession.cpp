@@ -1,6 +1,8 @@
 // Copyright (c) 2026. All Rights Reserved.
 
 #include "DIVEMonitorSession.h"
+#include "DIVEDeviceRuntimeState.h"
+#include "DIVEResourceClaimsSubsystem.h"
 
 #include "DIVEActionExecution.h"
 #include "DIVEActionExecutor.h"
@@ -487,6 +489,8 @@ bool UDIVEMonitorSession::OpenContextMenuAtScreenPosition(const FVector2D &Scree
 	ContextMenuPickHit = PickHit;
 	ContextMenuScreenPosition = ScreenPosition;
 	bIgnoreNextPrimaryActionRelease = false;
+	ContextMenuRevision = MAX_uint64;
+	ContextMenuClaimsRevision = MAX_uint64;
 	bContextMenuOpen = true;
 	FDIVESessionPickOps::ClearPickHover(*this);
 	OnContextMenuVisibilityChanged.Broadcast(true);
@@ -528,6 +532,8 @@ bool UDIVEMonitorSession::OpenContextMenuForPick(const FDIVEFocusTarget &PickTar
 	ContextMenuPickHit = FHitResult();
 	ContextMenuScreenPosition = ScreenPosition;
 	bIgnoreNextPrimaryActionRelease = false;
+	ContextMenuRevision = MAX_uint64;
+	ContextMenuClaimsRevision = MAX_uint64;
 	bContextMenuOpen = true;
 	FDIVESessionPickOps::ClearPickHover(*this);
 	OnContextMenuVisibilityChanged.Broadcast(true);
@@ -541,10 +547,13 @@ bool UDIVEMonitorSession::ExecuteContextMenuAction(UDIVEDeviceAction *Action, FN
 		return false;
 	}
 
+	const uint64 MenuGeneration = SessionGeneration;
 	const FDIVEFocusTarget PickTarget = ContextMenuPickTarget;
 	const FVector2D ScreenPosition = ContextMenuScreenPosition;
 	const FHitResult PickHit = ContextMenuPickHit;
 	CloseContextMenu();
+	if (MenuGeneration != SessionGeneration || !IsSessionActive())
+		return false;
 
 	UDIVEInspectableComponent *Inspectable = ActiveInspectable.Get();
 	if (!Inspectable)
@@ -572,10 +581,15 @@ bool UDIVEMonitorSession::ExecuteResolvedAction(UDIVEDeviceAction *Action, const
 		return false;
 	}
 
+	const uint64 Generation = SessionGeneration;
 	if (UDIVEContinuousDeviceAction *Continuous = Cast<UDIVEContinuousDeviceAction>(Action))
 	{
-		if (!TryBeginContinuousAction(Continuous, Context))
+		FDIVEActionResult Result;
+		Result.Reason = EDIVEActionReason::InvalidRequest;
+		if (!TryBeginContinuousAction(Continuous, Context, &Result))
 		{
+			if (Generation == SessionGeneration && IsSessionActive())
+				OnOperationResult.Broadcast(Result);
 			return false;
 		}
 
@@ -584,10 +598,18 @@ bool UDIVEMonitorSession::ExecuteResolvedAction(UDIVEDeviceAction *Action, const
 			bIgnoreNextPrimaryActionRelease = true;
 		}
 
+		if (Generation == SessionGeneration && IsSessionActive())
+			OnOperationResult.Broadcast(Result);
 		return true;
 	}
 
-	return DIVEActionExecution::ExecuteResolvedAction(GetWorld(), Inspectable, ContinuousSlot, Action, Context, this);
+	FDIVEActionResult Result;
+	Result.Reason = EDIVEActionReason::InvalidRequest;
+	const bool Accepted = DIVEActionExecution::ExecuteResolvedAction(GetWorld(), Inspectable, ContinuousSlot, Action,
+	                                                                 Context, this, &Result);
+	if (Generation == SessionGeneration && IsSessionActive())
+		OnOperationResult.Broadcast(Result);
+	return Accepted;
 }
 
 void UDIVEMonitorSession::CloseContextMenu()
@@ -683,7 +705,7 @@ void UDIVEMonitorSession::EndSessionGesture(bool bCommit)
 }
 
 bool UDIVEMonitorSession::TryBeginContinuousAction(UDIVEContinuousDeviceAction *Action,
-                                                   const FDIVEActionContext &Context)
+                                                   const FDIVEActionContext &Context, FDIVEActionResult *OutResult)
 {
 	if (!IsSessionActive() || bEndingSession || bEndingGesture || IsSessionGestureActive() || !Action)
 	{
@@ -701,7 +723,8 @@ bool UDIVEMonitorSession::TryBeginContinuousAction(UDIVEContinuousDeviceAction *
 	ActivePhysicalDriveKind = EDIVEActivePhysicalDriveKind::ContinuousAction;
 	ActivePawnPhysicalDrive.Reset();
 
-	if (!DIVEActionExecution::TryBeginContinuousAction(GetWorld(), Inspectable, ContinuousSlot, Action, Context, this))
+	if (!DIVEActionExecution::TryBeginContinuousAction(GetWorld(), Inspectable, ContinuousSlot, Action, Context, this,
+	                                                   OutResult))
 	{
 		if (SessionGeneration == Generation &&
 		    ActivePhysicalDriveKind == EDIVEActivePhysicalDriveKind::ContinuousAction)
@@ -813,4 +836,46 @@ FDIVEActionHostHandle UDIVEMonitorSession::GetActionHost(UDIVEInspectableCompone
 	Capabilities.InputSource = EDIVEActionInputSource::Pointer;
 	return Device->GetActionExecutor()->RegisterHostWithCapabilities(const_cast<UDIVEMonitorSession *>(this),
 	                                                                 Capabilities);
+}
+
+void UDIVEMonitorSession::RefreshContextMenu()
+{
+	if (!bContextMenuOpen)
+		return;
+	auto *Device = ActiveInspectable.Get();
+	if (!Device || !IsValid(ContextMenuPickTarget.Primitive.Get()))
+	{
+		CloseContextMenu();
+		return;
+	}
+	const uint64 Revision = Device->GetRuntimeState()->GetPresentationRevision();
+	auto *Claims = GetWorld()->GetSubsystem<UDIVEResourceClaimsSubsystem>();
+	const uint64 ClaimsRevision = Claims ? Claims->GetRevision() : 0;
+	if (ContextMenuRevision == Revision && ContextMenuClaimsRevision == ClaimsRevision)
+		return;
+	ContextMenuRevision = Revision;
+	ContextMenuClaimsRevision = ClaimsRevision;
+	const uint64 Generation = SessionGeneration;
+	TArray<FDIVEContextMenuEntry> Updated;
+	Device->AppendConfiguredContextMenuEntries(ContextMenuPickTarget, Updated, EDIVEActionPresentation::Session,
+	                                           GetActionHost(Device));
+	if (Generation != SessionGeneration || !IsSessionActive() || !bContextMenuOpen)
+		return;
+	bool Changed = Updated.Num() != ContextMenuEntries.Num();
+	for (int32 I = 0; !Changed && I < Updated.Num(); ++I)
+	{
+		const auto &A = Updated[I];
+		const auto &B = ContextMenuEntries[I];
+		Changed = A.Action != B.Action || A.BindingId != B.BindingId || A.TargetKey != B.TargetKey ||
+		          A.bEnabled != B.bEnabled || A.bChecked != B.bChecked || A.Reason != B.Reason ||
+		          !A.DisplayName.EqualTo(B.DisplayName);
+	}
+	if (Changed)
+	{
+		ContextMenuEntries = MoveTemp(Updated);
+		if (ContextMenuEntries.IsEmpty())
+			CloseContextMenu();
+		else
+			OnContextMenuVisibilityChanged.Broadcast(true);
+	}
 }

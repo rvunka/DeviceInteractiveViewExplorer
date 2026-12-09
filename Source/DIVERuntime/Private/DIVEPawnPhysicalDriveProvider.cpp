@@ -64,6 +64,7 @@ FDIVEDriveResult UDIVEPawnPhysicalDriveProvider::BeginDrive(const FDIVEPawnPhysi
 	if (!Began)
 	{
 		CurrentHandle = {};
+		R.Handle = {};
 		R.Status = EDIVEActionStatus::Failed;
 		R.Reason = LastDriveFailure;
 		return R;

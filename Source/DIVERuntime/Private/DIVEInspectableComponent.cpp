@@ -1685,7 +1685,12 @@ EDIVEActionReason UDIVEInspectableComponent::SetActionCatalog(UDIVEActionCatalog
 
 void UDIVEInspectableComponent::BumpOutlinerRevision()
 {
-	++OutlinerRevision;
+
 	if (RuntimeState)
 		RuntimeState->NotifyPresentationChanged();
+}
+
+uint64 UDIVEInspectableComponent::GetPresentationRevisionForLegacy() const
+{
+	return RuntimeState ? RuntimeState->GetPresentationRevision() : 0;
 }

@@ -1,0 +1,65 @@
+"""Sequential final DIVE optional-backend build/runtime matrix on frozen inputs."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+from acceptance import PLUGIN, inputs, write_json
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    output = args.output.resolve()
+    allowed = Path("F:/repositories/DIVE-validation").resolve()
+    if output == allowed or not output.is_relative_to(allowed) or not (output / "inputs.json").is_file():
+        raise SystemExit("Expected an owned acceptance run")
+    runner = Path(__file__).with_name("acceptance.py")
+    frozen = {name: inputs(PLUGIN / name) for name in ("Source", "Config", "Content")}
+    write_json(output / "final-source-inputs.json", frozen)
+    def call(*arguments):
+        if frozen != {name: inputs(PLUGIN / name) for name in frozen}:
+            raise SystemExit("Canonical DIVE inputs changed during final matrix")
+        subprocess.run([sys.executable, str(runner), *arguments, "--output", str(output)], check=True)
+    completed = []
+    for variant in ("on", "off", "absent"):
+        call("configure", "--variant", variant)
+        call("build")
+        call("test", "--prefix", "DIVE.+DIVEAcceptance.GenerateFixtures+DIVEBaseline.UI.")
+        report = json.loads((output / "last-test.json").read_text())
+        write_json(output / ("final-editor-" + variant + ".json"), report)
+        for configuration in ("Development", "Shipping"):
+            call("build", "--game", "--configuration", configuration)
+            if variant != "absent":
+                call("package", "--configuration", configuration)
+                call("smoke", "--configuration", configuration)
+                binaries = output / ("Package-" + configuration) / "Windows/DIVEAcceptanceHost/Binaries/Win64"
+                hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in binaries.glob("*.exe")}
+                smoke = json.loads((output / ("smoke-" + configuration + ".json")).read_text())
+                write_json(output / ("final-package-" + variant + "-" + configuration + ".json"),
+                           {"executables": hashes, "smoke": smoke})
+            completed.append({"variant": variant, "configuration": configuration})
+            write_json(output / "final-matrix-progress.json", {"completed": completed, "complete": False})
+        if variant != "on":
+            dump = Path("F:/Visual Studio/2026/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/dumpbin.exe")
+            records = {}
+            for binary in (output / "Host/Plugins" / PLUGIN.name / "Binaries/Win64").glob("UnrealEditor-DIVE*.dll"):
+                raw = subprocess.check_output([str(dump), "/imports", str(binary)], text=True)
+                imports = [line.strip() for line in raw.splitlines() if line.strip().lower().endswith(".dll")]
+                if any("gripcore" in item.lower() or "gripruntime" in item.lower() for item in imports):
+                    raise SystemExit("Unexpected GRIP DLL import in " + str(binary))
+                records[binary.name] = {"sha256": hashlib.sha256(binary.read_bytes()).hexdigest(), "imports": imports}
+            if not records: raise SystemExit("No DIVE modules found for import check")
+            write_json(output / ("final-imports-" + variant + ".json"), records)
+    call("configure", "--variant", "on")
+    call("build")
+    for x, y, dpi in ((1920, 1080, 1.5), (3840, 2160, 2)):
+        call("test", "--prefix", "DIVE.UI.", "--resx", str(x), "--resy", str(y), "--dpi", str(dpi))
+        write_json(output / ("final-ui-" + str(x) + ".json"), json.loads((output / "last-test.json").read_text()))
+    write_json(output / "final-matrix-progress.json", {"completed": completed, "complete": True})
+
+
+if __name__ == "__main__":
+    main()

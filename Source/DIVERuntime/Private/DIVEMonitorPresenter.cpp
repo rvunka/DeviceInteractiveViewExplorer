@@ -40,6 +40,7 @@ void UDIVEMonitorPresenter::ShowSessionChrome()
 		return;
 	}
 
+	SessionChromeWidget->SetFeedback(FText::GetEmpty());
 	SessionChromeWidget->SetStyle(Root->ChromeStyle);
 	SessionChromeWidget->SetInteractionMode(Subsystem->GetInteractionMode());
 
@@ -89,6 +90,7 @@ void UDIVEMonitorPresenter::ShowOutliner()
 	// only the panel child takes clicks, so Physical grab still receives the mouse.
 	OutlinerWidget->SetAnchorsInViewport(FAnchors(0.f, 0.f, 1.f, 1.f));
 	OutlinerWidget->SetAlignmentInViewport(FVector2D::ZeroVector);
+	OutlinerWidget->SetStyle(Root->OutlinerStyle);
 	OutlinerWidget->SetSession(Subsystem);
 }
 
@@ -191,6 +193,7 @@ void UDIVEMonitorPresenter::ShowContextMenu()
 		return;
 	}
 
+	const bool AlreadyOpen = ContextMenuWidget->IsInViewport();
 	ContextMenuWidget->SetStyle(Root->MenuStyle);
 	ContextMenuWidget->SetEntries(Subsystem->GetContextMenuEntries());
 	ContextMenuWidget->SetScreenPosition(Subsystem->GetContextMenuScreenPosition());
@@ -203,7 +206,8 @@ void UDIVEMonitorPresenter::ShowContextMenu()
 	ContextMenuWidget->SetAnchorsInViewport(FAnchors(0.f, 0.f, 1.f, 1.f));
 	ContextMenuWidget->SetAlignmentInViewport(FVector2D::ZeroVector);
 	ContextMenuWidget->SetVisibility(ESlateVisibility::Visible);
-	ContextMenuWidget->SetUserFocus(PlayerController);
+	if (!AlreadyOpen)
+		ContextMenuWidget->SetUserFocus(PlayerController);
 }
 
 void UDIVEMonitorPresenter::HideContextMenu()

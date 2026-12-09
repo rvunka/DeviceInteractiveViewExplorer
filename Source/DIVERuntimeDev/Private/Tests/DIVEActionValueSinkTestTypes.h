@@ -22,6 +22,12 @@ class UDIVETestActionValueSink : public UObject
 	GENERATED_BODY()
 
   public:
+	int32 MenuSelections = 0;
+	UFUNCTION()
+	void HandleMenuSelection(UDIVEDeviceAction *Action, FName TargetKey, FName BindingId)
+	{
+		++MenuSelections;
+	}
 	TArray<float> Normalized;
 	TFunction<void()> DuringExecuted;
 	TFunction<void(bool)> DuringLifecycle;

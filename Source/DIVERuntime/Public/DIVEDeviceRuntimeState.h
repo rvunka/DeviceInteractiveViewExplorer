@@ -64,18 +64,14 @@ class DIVERUNTIME_API UDIVEDeviceRuntimeState : public UObject
 	{
 		return PresentationRevision;
 	}
-	void NotifyPresentationChanged()
-	{
-		++PresentationRevision;
-	}
-	void NotifyStateChanged()
-	{
-		++StateRevision;
-		++PresentationRevision;
-	}
+	void NotifyPresentationChanged(const UPrimitiveComponent *Member = nullptr, bool bStructureChanged = false);
+	void NotifyStateChanged(const UPrimitiveComponent *Member = nullptr, bool bStructureChanged = false);
+	/** Bounded, non-consuming journal: each local presenter has its own cursor. False requests a full refresh. */
+	bool ReadPresentationChanges(uint64 Since, TSet<FGuid> &Parts, bool &bStructureChanged) const;
 	void NotifyExternalChange()
 	{
 		bTopologyDirty = true;
+		NotifyPresentationChanged();
 	}
 	const FDIVECompiledDeviceTopology *GetTopology() const
 	{
@@ -110,6 +106,14 @@ class DIVERUNTIME_API UDIVEDeviceRuntimeState : public UObject
 	bool bRegistered = false;
 	bool bTopologyDirty = false;
 	uint64 TopologyRevision = 0, StateRevision = 0, PresentationRevision = 0;
+	struct FPresentationChange
+	{
+		uint64 Revision;
+		TSet<FGuid> Parts;
+		bool bStructureChanged = false;
+		bool bFull = false;
+	};
+	TArray<FPresentationChange> PresentationChanges;
 	FDIVECompiledDeviceTopology Topology;
 	FGuid DeviceEpoch = FGuid::NewGuid();
 	uint64 NextExecutionSequence = 0;

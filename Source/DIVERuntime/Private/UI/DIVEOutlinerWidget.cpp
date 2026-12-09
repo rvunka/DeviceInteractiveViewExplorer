@@ -8,6 +8,11 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/ListView.h"
+#include "Components/EditableTextBox.h"
+#include "Components/Button.h"
+#include "DIVEDeviceRuntimeState.h"
+#include "UI/DIVEPlayerViewport.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
 #include "UI/DIVEOutlinerListView.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
@@ -80,20 +85,30 @@ void UDIVEOutlinerRowWidget::NativeOnListItemObjectSet(UObject *Item)
 	auto *Owner = OwnerWidget.Get();
 	if (!Owner || !Owner->CachedRows.IsValidIndex(RowIndex))
 		return;
+	RefreshPresentation();
+}
+void UDIVEOutlinerRowWidget::RefreshPresentation()
+{
+	auto *Owner = OwnerWidget.Get();
+	if (!Owner || !Owner->CachedRows.IsValidIndex(RowIndex))
+		return;
 	const FDIVEOutlinerRow Row = Owner->CachedRows[RowIndex];
 	bSectionHeader = Row.Kind == EDIVEOutlinerRowKind::SectionHeader;
 	if (RowSize)
-		RowSize->SetHeightOverride(bSectionHeader ? 28.f : kOutlinerRowHeight);
+		RowSize->SetHeightOverride(bSectionHeader ? 28.f : Owner->CachedStyle.RowHeight);
 	if (Background)
 		Background->SetPadding(FMargin(8.f + Row.Indent * kOutlinerIndentPx, bSectionHeader ? 6.f : 0.f, 8.f, 0.f));
 	if (Label)
-		Label->SetFont(FCoreStyle::GetDefaultFontStyle(bSectionHeader ? TEXT("Bold") : TEXT("Regular"),
-		                                               bSectionHeader ? kOutlinerHeaderFontSize : kOutlinerFontSize));
+		Label->SetFont(
+		    FCoreStyle::GetDefaultFontStyle(bSectionHeader ? TEXT("Bold") : TEXT("Regular"),
+		                                    bSectionHeader ? kOutlinerHeaderFontSize : Owner->CachedStyle.FontSize));
 	SetRowVisuals(Owner->ResolveRowLabel(Row),
 	              bSectionHeader ? FLinearColor(0.55f, 0.62f, 0.70f, 1.f) : Owner->ResolveRowTextColor(Row),
 	              !bSectionHeader && Owner->SelectedPrimitive.IsValid() &&
 	                  Row.Primitive == Owner->SelectedPrimitive.Get());
+	SetToolTipText(Owner->CachedRows[RowIndex].DisplayName);
 }
+
 void UDIVEOutlinerRowWidget::NativeOnEntryReleased()
 {
 	IUserObjectListEntry::NativeOnEntryReleased();
@@ -161,6 +176,7 @@ FReply UDIVEOutlinerRowWidget::NativeOnMouseButtonDown(const FGeometry &InGeomet
 				ScreenPixels = FVector2D(MouseX, MouseY);
 			}
 		}
+		Menu->SelectRow(RowIndex, false);
 		Menu->HandleRowContextMenu(RowIndex, ScreenPixels);
 		return FReply::Handled();
 	}
@@ -168,7 +184,7 @@ FReply UDIVEOutlinerRowWidget::NativeOnMouseButtonDown(const FGeometry &InGeomet
 	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
 		Menu->HandleRowClicked(RowIndex);
-		return FReply::Handled();
+		return FReply::Handled().SetUserFocus(Menu->TakeWidget(), EFocusCause::Mouse);
 	}
 
 	return FReply::Unhandled();
@@ -198,8 +214,7 @@ void UDIVEOutlinerTitleBar::NativeOnInitialized()
 	Label->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 13));
 	Label->SetColorAndOpacity(FLinearColor(0.88f, 0.91f, 0.94f, 1.f));
 	Bar->SetContent(Label);
-	SetToolTipText(
-	    NSLOCTEXT("DIVE", "OutlinerCollapseTip", "РЎРІРµСЂРЅСѓС‚СЊ РёР»Рё СЂР°Р·РІРµСЂРЅСѓС‚СЊ СЃРїРёСЃРѕРє"));
+	SetToolTipText(NSLOCTEXT("DIVE", "OutlinerCollapseTip", "Свернуть или развернуть список"));
 	SetExpanded(true);
 }
 
@@ -210,8 +225,8 @@ void UDIVEOutlinerTitleBar::SetExpanded(const bool bExpanded)
 		return;
 	}
 
-	Label->SetText(bExpanded ? NSLOCTEXT("DIVE", "OutlinerTitleOpen", "Р”РµС‚Р°Р»Рё    в–ѕ")
-	                         : NSLOCTEXT("DIVE", "OutlinerTitleClosed", "Р”РµС‚Р°Р»Рё    в–ё"));
+	Label->SetText(bExpanded ? NSLOCTEXT("DIVE", "OutlinerTitleOpen", "Детали  [-]")
+	                         : NSLOCTEXT("DIVE", "OutlinerTitleClosed", "Детали  [+]"));
 }
 
 FReply UDIVEOutlinerTitleBar::NativeOnMouseButtonDown(const FGeometry &InGeometry, const FPointerEvent &InMouseEvent)
@@ -230,7 +245,7 @@ FReply UDIVEOutlinerTitleBar::NativeOnMouseButtonDown(const FGeometry &InGeometr
 
 UDIVEOutlinerWidget::UDIVEOutlinerWidget(const FObjectInitializer &ObjectInitializer) : Super(ObjectInitializer)
 {
-	SetIsFocusable(false);
+	SetIsFocusable(true);
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }
 
@@ -275,6 +290,40 @@ void UDIVEOutlinerWidget::NativeOnInitialized()
 		}
 	}
 
+	SearchBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(), TEXT("PartSearch"));
+	FEditableTextBoxStyle SearchStyle;
+	SearchStyle.SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), CachedStyle.FontSize));
+	SearchStyle.SetPadding(FMargin(6.f, 4.f));
+	SearchStyle.SetBackgroundImageNormal(
+	    SharedUmgStyle::MakeFlatColorBrush(FLinearColor(0.04f, 0.07f, 0.11f), ESlateBrushDrawType::Image));
+	SearchStyle.SetBackgroundImageHovered(
+	    SharedUmgStyle::MakeFlatColorBrush(FLinearColor(0.06f, 0.11f, 0.18f), ESlateBrushDrawType::Image));
+	SearchStyle.SetBackgroundImageFocused(
+	    SharedUmgStyle::MakeFlatColorBrush(FLinearColor(0.08f, 0.16f, 0.25f), ESlateBrushDrawType::Image));
+	SearchBox->SetWidgetStyle(SearchStyle);
+	SearchBox->SetForegroundColor(FLinearColor(0.85f, 0.89f, 0.93f));
+	SearchBox->SetHintText(NSLOCTEXT("DIVE", "PartSearchHint", "Найти деталь…"));
+	SearchBox->OnTextChanged.AddDynamic(this, &UDIVEOutlinerWidget::HandleSearchChanged);
+	Content->AddChildToVerticalBox(SearchBox);
+	FilterButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("StatusFilter"));
+	FilterLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("StatusFilterLabel"));
+	FilterLabel->SetText(NSLOCTEXT("DIVE", "FilterAll", "Все детали"));
+	FilterLabel->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), CachedStyle.FontSize));
+	FilterLabel->SetColorAndOpacity(FLinearColor(0.82f, 0.86f, 0.90f));
+	FButtonStyle FilterStyle;
+	FilterStyle.SetNormal(
+	    SharedUmgStyle::MakeFlatColorBrush(FLinearColor(0.06f, 0.10f, 0.16f), ESlateBrushDrawType::Image));
+	FilterStyle.SetHovered(
+	    SharedUmgStyle::MakeFlatColorBrush(FLinearColor(0.10f, 0.18f, 0.28f), ESlateBrushDrawType::Image));
+	FilterStyle.SetPressed(FilterStyle.Hovered);
+	FilterStyle.SetNormalPadding(FMargin(6.f, 4.f));
+	FilterStyle.SetPressedPadding(FMargin(6.f, 4.f));
+	FilterButton->SetStyle(FilterStyle);
+	FilterButton->SetToolTipText(
+	    NSLOCTEXT("DIVE", "CycleStatusFilter", "Нажмите, чтобы сменить фильтр: все, удерживаемые, снятые, скрытые"));
+	FilterButton->SetContent(FilterLabel);
+	FilterButton->OnClicked.AddDynamic(this, &UDIVEOutlinerWidget::CycleFilter);
+	Content->AddChildToVerticalBox(FilterButton);
 	ListSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("OutlinerListSize"));
 	ListSize->SetWidthOverride(kOutlinerWidth);
 	ListSize->SetMaxDesiredHeight(kOutlinerMaxHeight);
@@ -339,30 +388,46 @@ void UDIVEOutlinerWidget::SetSession(UDIVEMonitorSession *InSession)
 
 void UDIVEOutlinerWidget::RefreshRows()
 {
-	UDIVEMonitorSession *ActiveSession = Session.Get();
-	UDIVEInspectableComponent *Inspectable = ActiveSession ? ActiveSession->GetActiveInspectable() : nullptr;
-	AActor *DeviceHost = ActiveSession ? ActiveSession->GetActiveDeviceHost() : nullptr;
-
-	const bool bSessionLive = ActiveSession && ActiveSession->IsSessionActive() && Inspectable && DeviceHost;
-	const int32 Revision = Inspectable ? Inspectable->GetOutlinerRevision() : INDEX_NONE;
-
-	if (bSessionLive && bRowsBuiltForSession && CachedInspectable.Get() == Inspectable &&
+	auto *ActiveSession = Session.Get();
+	auto *Device = ActiveSession ? ActiveSession->GetActiveInspectable() : nullptr;
+	auto *State = Device ? Device->FindRuntimeState() : nullptr;
+	const uint64 Revision = State ? State->GetPresentationRevision() : 0;
+	const FGuid Epoch = State ? State->GetDeviceEpoch() : FGuid();
+	if (bRowsBuiltForSession && CachedInspectable.Get() == Device && CachedEpoch == Epoch &&
 	    CachedOutlinerRevision == Revision)
-	{
 		return;
-	}
-
-	TArray<FDIVEOutlinerRow> Rows;
-	if (bSessionLive)
+	TSet<FGuid> Changed;
+	bool Structure = false;
+	bool Incremental = State && bRowsBuiltForSession && CachedInspectable.Get() == Device && CachedEpoch == Epoch &&
+	                   State->ReadPresentationChanges(CachedOutlinerRevision, Changed, Structure) && !Structure;
+	if (Incremental)
 	{
-		DIVEDisassembly::BuildOutlinerRows(Inspectable, DeviceHost, Rows);
+		for (FGuid Id : Changed)
+			if (const auto *Index = RowByPart.Find(Id))
+				if (!DIVEDisassembly::RefreshOutlinerRow(Device, CachedRows[*Index]))
+					Incremental = false;
 	}
-
-	CachedRows = MoveTemp(Rows);
-	CachedInspectable = Inspectable;
+	if (!Incremental)
+	{
+		CachedRows.Reset();
+		RowByPart.Reset();
+#if WITH_DEV_AUTOMATION_TESTS
+		++FullModelBuilds;
+#endif
+		if (ActiveSession && ActiveSession->IsSessionActive() && Device)
+			DIVEDisassembly::BuildOutlinerRows(Device, ActiveSession->GetActiveDeviceHost(), CachedRows);
+		for (int32 I = 0; I < CachedRows.Num(); ++I)
+			if (CachedRows[I].PartId.IsValid())
+				RowByPart.Add(CachedRows[I].PartId, I);
+	}
+	CachedInspectable = Device;
+	CachedEpoch = Epoch;
 	CachedOutlinerRevision = Revision;
-	bRowsBuiltForSession = bSessionLive;
-	RebuildList();
+	bRowsBuiltForSession = State != nullptr;
+	if (!Incremental || StatusFilter != 0 || !Search.IsEmpty())
+		RebuildList();
+	else
+		RefreshVisibleRows(&Changed);
 }
 
 FLinearColor UDIVEOutlinerWidget::ResolveRowTextColor(const FDIVEOutlinerRow &Row) const
@@ -394,13 +459,12 @@ FText UDIVEOutlinerWidget::ResolveRowLabel(const FDIVEOutlinerRow &Row) const
 			const FName PartId = Inspectable ? Inspectable->ResolveSemanticPartId(Row.Primitive) : NAME_None;
 			if (CanInstallStashedRow(FDIVEFocusTarget::FromPrimitive(Row.Primitive, PartId)))
 			{
-				return FText::Format(
-				    NSLOCTEXT("DIVE", "OutlinerStashedReturnRow", "{0}  (СЃРєСЂС‹С‚Рѕ В· РІРµСЂРЅСѓС‚СЊ)"),
-				    Row.DisplayName);
+				return FText::Format(NSLOCTEXT("DIVE", "OutlinerStashedReturnRow", "{0}  (скрыто · вернуть)"),
+				                     Row.DisplayName);
 			}
 		}
 
-		return FText::Format(NSLOCTEXT("DIVE", "OutlinerStashedRow", "{0}  (СЃРєСЂС‹С‚Рѕ)"), Row.DisplayName);
+		return FText::Format(NSLOCTEXT("DIVE", "OutlinerStashedRow", "{0}  (скрыто)"), Row.DisplayName);
 	}
 
 	if (Row.Status == EDIVEOutlinerPartStatus::Blocked && Row.BlockedHolderNames.Num() > 0)
@@ -419,41 +483,159 @@ FText UDIVEOutlinerWidget::ResolveRowLabel(const FDIVEOutlinerRow &Row) const
 
 void UDIVEOutlinerWidget::RebuildList()
 {
-	if (!RowList || !WidgetTree)
-	{
+	if (!RowList)
 		return;
-	}
-
-	const bool bHasRows = !CachedRows.IsEmpty();
-	SetVisibility(bHasRows ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	if (!bHasRows)
-	{
-		RowList->ClearListItems();
-		EntryData.Reset();
-		SelectedPrimitive.Reset();
-		return;
-	}
-	EntryData.SetNum(CachedRows.Num());
 	TArray<UObject *> Items;
-	Items.Reserve(EntryData.Num());
-	bool bSelectionStillListed = false;
-	for (int32 Index = 0; Index < EntryData.Num(); ++Index)
+	TSet<FGuid> Live;
+	EntryData.Reset();
+	bool SelectionStillListed = false;
+	for (int32 Index = 0; Index < CachedRows.Num(); ++Index)
 	{
-		if (!EntryData[Index])
-			EntryData[Index] = NewObject<UDIVEOutlinerEntryData>(this);
-		EntryData[Index]->Owner = this;
-		EntryData[Index]->Index = Index;
-		Items.Add(EntryData[Index]);
-		bSelectionStillListed |= SelectedPrimitive.IsValid() && CachedRows[Index].Primitive == SelectedPrimitive.Get();
+		const auto &Row = CachedRows[Index];
+		FGuid Key = Row.PartId;
+		if (!Key.IsValid())
+			Key = Row.Primitive ? FGuid(0, 0, 1, Row.Primitive->GetUniqueID()) : FGuid(0, 0, 0, 1);
+		Live.Add(Key);
+		auto &Data = EntryByPart.FindOrAdd(Key);
+		if (!Data)
+		{
+			Data = NewObject<UDIVEOutlinerEntryData>(this);
+#if WITH_DEV_AUTOMATION_TESTS
+			++CreatedEntryItems;
+#endif
+		}
+		Data->Owner = this;
+		Data->Index = Index;
+		EntryData.Add(Data);
+		SelectionStillListed |= SelectedPrimitive.IsValid() && Row.Primitive == SelectedPrimitive.Get();
+		if (MatchesFilter(Row))
+			Items.Add(Data);
 	}
-	if (!bSelectionStillListed)
+	for (auto It = EntryByPart.CreateIterator(); It; ++It)
+		if (!Live.Contains(It.Key()))
+			It.RemoveCurrent();
+	if (!SelectionStillListed)
 		SelectedPrimitive.Reset();
-	ListSize->SetHeightOverride(FMath::Min(kOutlinerMaxHeight, CachedRows.Num() * kOutlinerRowHeight + 4.f));
-	RowList->SetListItems(Items);
-	// Only the visible rows are regenerated, using the stock ListView widget pool.
-	RowList->RegenerateAllEntries();
-
+	if (Items != RowList->GetListItems())
+	{
+		const float Offset = RowList->GetScrollOffset();
+		RowList->SetListItems(Items);
+		RowList->SetScrollOffset(Offset);
+	}
+	SetVisibility(CachedRows.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	RefreshVisibleRows();
 	ApplyCollapsed();
+}
+void UDIVEOutlinerWidget::RefreshVisibleRows(const TSet<FGuid> *Changed)
+{
+	if (!RowList)
+		return;
+	for (auto *Widget : RowList->GetDisplayedEntryWidgets())
+		if (auto *Row = Cast<UDIVEOutlinerRowWidget>(Widget))
+		{
+			// A topology publication may change the index while retaining this item's identity.
+			if (const auto *Data = Cast<UDIVEOutlinerEntryData>(RowList->GetListObjectFromEntry(*Row)))
+				Row->RowIndex = Data->Index;
+			if (!Changed ||
+			    (CachedRows.IsValidIndex(Row->RowIndex) && Changed->Contains(CachedRows[Row->RowIndex].PartId)))
+				Row->RefreshPresentation();
+		}
+}
+bool UDIVEOutlinerWidget::MatchesFilter(const FDIVEOutlinerRow &Row) const
+{
+	if (Row.Kind == EDIVEOutlinerRowKind::SectionHeader)
+		return Search.IsEmpty() && StatusFilter == 0;
+	if (!Search.IsEmpty() && !Row.DisplayName.ToString().Contains(Search))
+		return false;
+	switch (StatusFilter)
+	{
+	case 1:
+		return Row.Status == EDIVEOutlinerPartStatus::Blocked;
+	case 2:
+		return Row.Status == EDIVEOutlinerPartStatus::Demounted;
+	case 3:
+		return Row.bStashed;
+	default:
+		return true;
+	}
+}
+void UDIVEOutlinerWidget::HandleSearchChanged(const FText &Text)
+{
+	Search = Text.ToString();
+	RebuildList();
+}
+void UDIVEOutlinerWidget::CycleFilter()
+{
+	StatusFilter = (StatusFilter + 1) % 4;
+	const FText Labels[] = {
+	    NSLOCTEXT("DIVE", "FilterAll", "Все детали"), NSLOCTEXT("DIVE", "FilterBlocked", "Удерживаются"),
+	    NSLOCTEXT("DIVE", "FilterDemounted", "Снятые"), NSLOCTEXT("DIVE", "FilterStashed", "Скрытые")};
+	FilterLabel->SetText(Labels[StatusFilter]);
+	RebuildList();
+}
+void UDIVEOutlinerWidget::SetStyle(const FDIVEOutlinerStyle &Style)
+{
+	CachedStyle = Style;
+	RefreshVisibleRows();
+}
+void UDIVEOutlinerWidget::NativeTick(const FGeometry &Geometry, float DeltaTime)
+{
+	Super::NativeTick(Geometry, DeltaTime);
+	if (!ListSize)
+		return;
+	const float Scale = FMath::Max(0.01f, UWidgetLayoutLibrary::GetViewportScale(this));
+	const FVector2D Size = DIVEPlayerViewport::Get(GetOwningPlayer()).Size / Scale;
+	ListSize->SetWidthOverride(FMath::Max(1.f, FMath::Min(CachedStyle.Width, Size.X - 46.f)));
+	ListSize->SetMaxDesiredHeight(FMath::Max(1.f, FMath::Min(CachedStyle.MaxHeight, Size.Y - 150.f)));
+}
+FReply UDIVEOutlinerWidget::NativeOnKeyDown(const FGeometry &Geometry, const FKeyEvent &Event)
+{
+	if (!RowList)
+		return Super::NativeOnKeyDown(Geometry, Event);
+	const auto &Items = RowList->GetListItems();
+	int32 Current = INDEX_NONE;
+	for (int32 I = 0; I < Items.Num(); ++I)
+		if (auto *Data = Cast<UDIVEOutlinerEntryData>(Items[I]))
+			if (CachedRows.IsValidIndex(Data->Index) && CachedRows[Data->Index].Primitive == SelectedPrimitive.Get() &&
+			    SelectedPrimitive.IsValid())
+				Current = I;
+	if (Event.GetKey() == EKeys::Up || Event.GetKey() == EKeys::Down)
+	{
+		const int32 Step = Event.GetKey() == EKeys::Down ? 1 : -1;
+		int32 Next = Current == INDEX_NONE ? (Step > 0 ? 0 : Items.Num() - 1) : Current + Step;
+		for (; Items.IsValidIndex(Next); Next += Step)
+			if (auto *Data = Cast<UDIVEOutlinerEntryData>(Items[Next]))
+				if (CachedRows[Data->Index].Kind == EDIVEOutlinerRowKind::Primitive)
+				{
+					SelectRow(Data->Index, false);
+					RowList->RequestScrollItemIntoView(Data);
+					break;
+				}
+		return FReply::Handled();
+	}
+	if (Items.IsValidIndex(Current))
+	{
+		auto *Data = CastChecked<UDIVEOutlinerEntryData>(Items[Current]);
+		if (Event.GetKey() == EKeys::Enter)
+		{
+			SelectRow(Data->Index, true);
+			return FReply::Handled();
+		}
+		if (Event.GetKey() == EKeys::F10 && Event.IsShiftDown())
+		{
+			const auto View = DIVEPlayerViewport::Get(GetOwningPlayer());
+			HandleRowContextMenu(Data->Index, View.Origin + View.Size * 0.5f);
+			return FReply::Handled();
+		}
+	}
+	if (Event.GetKey() == EKeys::Escape && SearchBox && !Search.IsEmpty())
+	{
+		Search.Reset();
+		SearchBox->SetText(FText::GetEmpty());
+		RebuildList();
+		return FReply::Handled().SetUserFocus(TakeWidget());
+	}
+	return Super::NativeOnKeyDown(Geometry, Event);
 }
 
 void UDIVEOutlinerWidget::ToggleCollapsed()
@@ -475,6 +657,11 @@ void UDIVEOutlinerWidget::ApplyCollapsed()
 }
 
 void UDIVEOutlinerWidget::HandleRowClicked(const int32 RowIndex)
+{
+	SelectRow(RowIndex, true);
+}
+
+void UDIVEOutlinerWidget::SelectRow(const int32 RowIndex, bool bFocus)
 {
 	if (!CachedRows.IsValidIndex(RowIndex))
 	{
@@ -499,10 +686,16 @@ void UDIVEOutlinerWidget::HandleRowClicked(const int32 RowIndex)
 	const EDIVEOutlinerPartStatus Status = Row.Status;
 	const FDIVEFocusTarget PickTarget = FDIVEFocusTarget::FromPrimitive(Row.Primitive, PartId);
 
+	const auto Previous = SelectedPrimitive;
 	SelectedPrimitive = Row.Primitive;
-	RebuildList();
+	for (auto *Widget : RowList->GetDisplayedEntryWidgets())
+		if (auto *Visible = Cast<UDIVEOutlinerRowWidget>(Widget))
+			if (CachedRows.IsValidIndex(Visible->RowIndex) &&
+			    (CachedRows[Visible->RowIndex].Primitive == Previous.Get() ||
+			     CachedRows[Visible->RowIndex].Primitive == SelectedPrimitive.Get()))
+				Visible->RefreshPresentation();
 
-	if (bStashed || Status == EDIVEOutlinerPartStatus::Demounted)
+	if (!bFocus || bStashed || Status == EDIVEOutlinerPartStatus::Demounted)
 	{
 		return;
 	}

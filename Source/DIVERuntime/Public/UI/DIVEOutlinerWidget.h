@@ -6,6 +6,7 @@
 #include "Blueprint/IUserObjectListEntry.h"
 #include "DIVEDisassembly.h"
 #include "DIVETypes.h"
+#include "UI/DIVEOutlinerStyle.h"
 
 #include "DIVEOutlinerWidget.generated.h"
 
@@ -27,6 +28,7 @@ class DIVERUNTIME_API UDIVEOutlinerRowWidget : public UUserWidget, public IUserO
 	TWeakObjectPtr<UDIVEOutlinerWidget> OwnerWidget;
 
 	void SetRowVisuals(const FText &LabelText, const FLinearColor &LabelColor, bool bInSelected);
+	void RefreshPresentation();
 
   protected:
 	virtual void NativeOnListItemObjectSet(UObject *Item) override;
@@ -90,6 +92,7 @@ class DIVERUNTIME_API UDIVEOutlinerWidget : public UUserWidget
 	UDIVEOutlinerWidget(const FObjectInitializer &ObjectInitializer);
 
 	void SetSession(UDIVEMonitorSession *Session);
+	void SetStyle(const FDIVEOutlinerStyle &Style);
 	void RefreshRows();
 	bool IsCursorOverPanel() const;
 #if WITH_DEV_AUTOMATION_TESTS
@@ -99,6 +102,8 @@ class DIVERUNTIME_API UDIVEOutlinerWidget : public UUserWidget
   protected:
 	virtual void NativeOnInitialized() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry &InGeometry, const FPointerEvent &InMouseEvent) override;
+	virtual FReply NativeOnKeyDown(const FGeometry &Geometry, const FKeyEvent &Event) override;
+	virtual void NativeTick(const FGeometry &Geometry, float DeltaTime) override;
 
 	void RebuildList();
 	FLinearColor ResolveRowTextColor(const FDIVEOutlinerRow &Row) const;
@@ -126,13 +131,29 @@ class DIVERUNTIME_API UDIVEOutlinerWidget : public UUserWidget
 	TWeakObjectPtr<UDIVEMonitorSession> Session;
 	TWeakObjectPtr<UDIVEInspectableComponent> CachedInspectable;
 	TWeakObjectPtr<UPrimitiveComponent> SelectedPrimitive;
-	int32 CachedOutlinerRevision = INDEX_NONE;
+	uint64 CachedOutlinerRevision = MAX_uint64;
+	FGuid CachedEpoch;
+	TMap<FGuid, int32> RowByPart;
+	UPROPERTY(Transient) TMap<FGuid, TObjectPtr<UDIVEOutlinerEntryData>> EntryByPart;
+	UPROPERTY(Transient) TObjectPtr<class UEditableTextBox> SearchBox;
+	UPROPERTY(Transient) TObjectPtr<class UButton> FilterButton;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> FilterLabel;
+	FDIVEOutlinerStyle CachedStyle;
+	FString Search;
+	int32 StatusFilter = 0;
+	void RefreshVisibleRows(const TSet<FGuid> *Changed = nullptr);
+	void SelectRow(int32 Index, bool bFocus);
+	bool MatchesFilter(const FDIVEOutlinerRow &Row) const;
+	UFUNCTION() void HandleSearchChanged(const FText &Text);
+	UFUNCTION() void CycleFilter();
 	bool bRowsBuiltForSession = false;
 	bool bListCollapsed = false;
 
 	friend class UDIVEOutlinerRowWidget;
 	friend class UDIVEOutlinerTitleBar;
 #if WITH_DEV_AUTOMATION_TESTS
+	uint64 FullModelBuilds = 0;
+	uint64 CreatedEntryItems = 0;
 	friend struct FDIVEOutlinerTestAccess;
 #endif
 

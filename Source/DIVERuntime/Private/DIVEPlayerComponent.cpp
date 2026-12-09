@@ -1,6 +1,7 @@
 // Copyright (c) 2026. All Rights Reserved.
 
 #include "DIVEPlayerComponent.h"
+#include "UI/DIVEPresentationText.h"
 #include "DIVEMonitorPresenter.h"
 
 #include "DIVEInspectableComponent.h"
@@ -177,6 +178,7 @@ void UDIVEPlayerComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	if (Presenter->OutlinerWidget && Subsystem && Subsystem->IsSessionActive())
 	{
 		Presenter->OutlinerWidget->RefreshRows();
+		Subsystem->RefreshContextMenu();
 	}
 }
 
@@ -187,6 +189,7 @@ void UDIVEPlayerComponent::BindSessionDelegates()
 	if (UDIVEMonitorSession *Subsystem = GetSessionSubsystem())
 	{
 		BoundSession = Subsystem;
+		Subsystem->OnOperationResult.AddUniqueDynamic(this, &UDIVEPlayerComponent::HandleOperationResult);
 		Subsystem->OnSessionStarted.AddUniqueDynamic(this, &UDIVEPlayerComponent::HandleSessionStarted);
 		Subsystem->OnSessionEnded.AddUniqueDynamic(this, &UDIVEPlayerComponent::HandleSessionEnded);
 		Subsystem->OnInteractionModeChanged.AddUniqueDynamic(this, &UDIVEPlayerComponent::HandleInteractionModeChanged);
@@ -206,6 +209,7 @@ void UDIVEPlayerComponent::UnbindSessionDelegates()
 {
 	if (UDIVEMonitorSession *Subsystem = BoundSession.Get())
 	{
+		Subsystem->OnOperationResult.RemoveDynamic(this, &UDIVEPlayerComponent::HandleOperationResult);
 		Subsystem->OnSessionStarted.RemoveDynamic(this, &UDIVEPlayerComponent::HandleSessionStarted);
 		Subsystem->OnSessionEnded.RemoveDynamic(this, &UDIVEPlayerComponent::HandleSessionEnded);
 		Subsystem->OnInteractionModeChanged.RemoveDynamic(this, &UDIVEPlayerComponent::HandleInteractionModeChanged);
@@ -1205,4 +1209,10 @@ bool UDIVEPlayerComponent::HandleInspectUnderCursor()
 	if (!Device && Hit.GetActor())
 		Device = Hit.GetActor()->FindComponentByClass<UDIVEInspectableComponent>();
 	return Device && Device->RequestInspection(PC, FDIVESessionParams());
+}
+
+void UDIVEPlayerComponent::HandleOperationResult(const FDIVEActionResult &Result)
+{
+	if (IsLocallyControlledOwner() && bSessionPresentationActive && Presenter->SessionChromeWidget)
+		Presenter->SessionChromeWidget->SetFeedback(DIVEPresentationText::Reason(Result.Reason));
 }

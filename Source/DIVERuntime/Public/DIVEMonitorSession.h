@@ -24,6 +24,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnDIVESessionStarted, AActor *, De
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnDIVESessionEnded, EDIVESessionEndReason, Reason, AActor *, DeviceHost);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDIVEFocusChanged, const FDIVEFocusTarget &, FocusTarget);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDIVEContextMenuVisibilityChanged, bool, bIsOpen);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDIVEOperationResult, const FDIVEActionResult &, Result);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDIVEInteractionModeChanged, EDIVESessionInteractionMode, NewMode);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnDIVEInteractionValueChanged, UDIVEDeviceAction *, Action,
                                                const FDIVEActionContext &, Context, const FDIVEInteractionValue &,
@@ -139,6 +140,8 @@ class DIVERUNTIME_API UDIVEMonitorSession : public ULocalPlayerSubsystem
 
 	UPROPERTY(BlueprintAssignable, Category = "DIVE|ContextMenu")
 	FOnDIVEContextMenuVisibilityChanged OnContextMenuVisibilityChanged;
+	UPROPERTY(BlueprintAssignable, Category = "DIVE|Session") FOnDIVEOperationResult OnOperationResult;
+	void RefreshContextMenu();
 
 	UPROPERTY(BlueprintAssignable, Category = "DIVE|Session")
 	FOnDIVEInteractionModeChanged OnInteractionModeChanged;
@@ -261,7 +264,8 @@ class DIVERUNTIME_API UDIVEMonitorSession : public ULocalPlayerSubsystem
 	UFUNCTION(BlueprintCallable, Category = "DIVE|Session")
 	void HandleActivePawnPhysicalManualRotateReleased();
 
-	bool TryBeginContinuousAction(UDIVEContinuousDeviceAction *Action, const FDIVEActionContext &Context);
+	bool TryBeginContinuousAction(UDIVEContinuousDeviceAction *Action, const FDIVEActionContext &Context,
+	                              FDIVEActionResult *OutResult = nullptr);
 
 	/** Ends the session gesture only when it is this action (catalog copy rebuild). */
 	void EndSessionGestureIfAction(const UDIVEDeviceAction *Action, bool bCommit);
@@ -364,6 +368,8 @@ class DIVERUNTIME_API UDIVEMonitorSession : public ULocalPlayerSubsystem
 	                             TArray<FDIVEContextMenuEntry> &OutEntries, FDIVEFocusTarget &OutPickTarget,
 	                             FHitResult &OutPickHit) const;
 
+	uint64 ContextMenuRevision = MAX_uint64;
+	uint64 ContextMenuClaimsRevision = MAX_uint64;
 	bool ExecuteResolvedAction(UDIVEDeviceAction *Action, const FDIVEActionContext &Context,
 	                           bool bSetIgnoreNextReleaseIfContinuous);
 };

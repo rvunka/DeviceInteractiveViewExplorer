@@ -60,6 +60,7 @@ void ReleaseProxyVisibility(TWeakObjectPtr<UGRIPHandComponent> Key, UObject *Own
 struct FDIVEGRIPProviderState
 {
 	TWeakObjectPtr<UGRIPRigComponent> CachedRigComponent;
+	FGRIPDriveLease DriveLease;
 	TWeakObjectPtr<UGRIPHandComponent> DriveHand;
 	TWeakObjectPtr<UPrimitiveComponent> DriveTarget;
 	TWeakObjectPtr<UDIVEActionExecutor> Executor;
@@ -606,8 +607,7 @@ void UDIVEGRIPPhysicalDriveProvider::SuspendGripAimUpdates()
 			if (AcquireResult == EGRIPDriveLeaseResult::Success)
 			{
 				BackendState->CachedRigComponent = Rig;
-				CachedDriveSlotId = Lease.SlotId;
-				CachedDriveToken = Lease.Token;
+				BackendState->DriveLease = Lease;
 			}
 			else
 			{
@@ -619,7 +619,7 @@ void UDIVEGRIPPhysicalDriveProvider::SuspendGripAimUpdates()
 		}
 	}
 
-	bSuspendedAimUpdates = CachedDriveToken > 0;
+	bSuspendedAimUpdates = BackendState->DriveLease.IsValid();
 }
 
 void UDIVEGRIPPhysicalDriveProvider::RestoreGripAimUpdates()
@@ -629,17 +629,14 @@ void UDIVEGRIPPhysicalDriveProvider::RestoreGripAimUpdates()
 		return;
 	}
 
-	if (BackendState->CachedRigComponent.IsValid() && CachedDriveToken > 0)
+	if (BackendState->CachedRigComponent.IsValid() && BackendState->DriveLease.IsValid())
 	{
-		FGRIPDriveLease Lease;
-		Lease.SlotId = CachedDriveSlotId;
-		Lease.Token = CachedDriveToken;
+		const FGRIPDriveLease Lease = BackendState->DriveLease;
 		BackendState->CachedRigComponent->ReleaseSlotDrive(Lease);
 	}
 
 	BackendState->CachedRigComponent = nullptr;
-	CachedDriveSlotId = NAME_None;
-	CachedDriveToken = 0;
+	BackendState->DriveLease = {};
 	bSuspendedAimUpdates = false;
 }
 
@@ -682,9 +679,7 @@ void UDIVEGRIPPhysicalDriveProvider::EnsureDiveHand()
 
 void UDIVEGRIPPhysicalDriveProvider::ApplyHandWorldTransform(const FTransform &WorldTransform)
 {
-	FGRIPDriveLease Lease;
-	Lease.SlotId = CachedDriveSlotId;
-	Lease.Token = CachedDriveToken;
+	const FGRIPDriveLease Lease = BackendState->DriveLease;
 	if (!BackendState->CachedRigComponent.IsValid() || !Lease.IsValid() ||
 	    BackendState->CachedRigComponent->FeedSlotDrive(Lease, WorldTransform) != EGRIPDriveLeaseResult::Success)
 	{
@@ -887,9 +882,7 @@ bool UDIVEGRIPPhysicalDriveProvider::TransferDriveTo(UDIVEGRIPPhysicalDriveProvi
 	    Rig != Cast<UGRIPRigComponent>(Successor->GripRigComponent.GetComponent(Successor->GetPawnOwner())) ||
 	    Successor->ResolveGripHand() != Hand)
 		return false;
-	FGRIPDriveLease OldLease;
-	OldLease.SlotId = CachedDriveSlotId;
-	OldLease.Token = CachedDriveToken;
+	const FGRIPDriveLease OldLease = BackendState->DriveLease;
 	if (Rig->FeedSlotDrive(OldLease, Hand->GetHandWorldTransform()) != EGRIPDriveLeaseResult::Success)
 		return false;
 	FDIVEActionHostHandle NextHost;
@@ -922,7 +915,7 @@ bool UDIVEGRIPPhysicalDriveProvider::TransferDriveTo(UDIVEGRIPPhysicalDriveProvi
 			Executor->ReleaseHost(NextHost);
 		}
 		bSuspendedAimUpdates = false;
-		CachedDriveToken = 0;
+		BackendState->DriveLease = {};
 		EndPawnPhysicalDrive_Implementation(false);
 		return false;
 	}
@@ -935,8 +928,7 @@ bool UDIVEGRIPPhysicalDriveProvider::TransferDriveTo(UDIVEGRIPPhysicalDriveProvi
 	Successor->BackendState->Executor = Executor;
 	Successor->BackendState->Host = NextHost;
 	Successor->BackendState->Reservation = NextReservation;
-	Successor->CachedDriveSlotId = NextLease.SlotId;
-	Successor->CachedDriveToken = NextLease.Token;
+	Successor->BackendState->DriveLease = NextLease;
 	Successor->bSuspendedAimUpdates = Successor->bDriving = true;
 	ClearHandDriveTickOrder();
 	Successor->ConfigureHandDriveTickOrder();
@@ -952,8 +944,7 @@ bool UDIVEGRIPPhysicalDriveProvider::TransferDriveTo(UDIVEGRIPPhysicalDriveProvi
 	BackendState->DriveHand.Reset();
 	BackendState->DriveTarget.Reset();
 	BackendState->CachedRigComponent.Reset();
-	CachedDriveToken = 0;
-	CachedDriveSlotId = NAME_None;
+	BackendState->DriveLease = {};
 	bSuspendedAimUpdates = false;
 	return true;
 }
@@ -975,9 +966,7 @@ void UDIVEGRIPPhysicalDriveProvider::EndPawnPhysicalDrive_Implementation(bool bC
 	bool bLeaseOwned = false;
 	if (Hand && BackendState->CachedRigComponent.IsValid())
 	{
-		FGRIPDriveLease Lease;
-		Lease.SlotId = CachedDriveSlotId;
-		Lease.Token = CachedDriveToken;
+		const FGRIPDriveLease Lease = BackendState->DriveLease;
 		bLeaseOwned = BackendState->CachedRigComponent->GetHand(Lease.SlotId) == Hand &&
 		              BackendState->CachedRigComponent->FeedSlotDrive(Lease, Hand->GetHandWorldTransform()) ==
 		                  EGRIPDriveLeaseResult::Success;

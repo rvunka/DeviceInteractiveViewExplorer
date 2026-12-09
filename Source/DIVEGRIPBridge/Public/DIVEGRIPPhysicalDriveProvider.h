@@ -116,9 +116,6 @@ class DIVEGRIPBRIDGE_API UDIVEGRIPPhysicalDriveProvider : public UDIVEPawnPhysic
 	// The public/UHT schema stays independent of optional GRIP types.
 	TUniquePtr<FDIVEGRIPProviderState, FDIVEGRIPProviderStateDeleter> BackendState;
 
-	FName CachedDriveSlotId;
-	int32 CachedDriveToken = 0;
-
 	bool bDriving = false;
 	bool bSuspendedAimUpdates = false;
 	bool bManualRotateMouseCaptureActive = false;

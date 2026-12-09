@@ -10,6 +10,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/TextBlock.h"
+#include "Components/SizeBox.h"
 #include "GameFramework/PlayerController.h"
 #include "Styling/CoreStyle.h"
 #include "UI/SharedUmgStyle.h"
@@ -75,7 +76,10 @@ void UDIVEValueReadoutWidget::RebuildChip()
 	LabelText->SetColorAndOpacity(FSlateColor(FLinearColor(0.86f, 0.88f, 0.90f, 1.f)));
 	ChipBorder->SetContent(LabelText);
 
-	ChipSlot = RootCanvas->AddChildToCanvas(Outline);
+	ChipBounds = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ReadoutBounds"));
+	ChipBounds->SetClipping(EWidgetClipping::ClipToBounds);
+	ChipBounds->SetContent(Outline);
+	ChipSlot = RootCanvas->AddChildToCanvas(ChipBounds);
 	if (ChipSlot)
 	{
 		ChipSlot->SetAnchors(FAnchors(0.f, 0.f, 0.f, 0.f));
@@ -157,9 +161,22 @@ void UDIVEValueReadoutWidget::SetChipSlatePosition(FVector2D SlatePosition)
 	}
 
 	const FVector2D ViewportSlate = DIVEPlayerViewport::Get(GetOwningPlayer()).Size / ViewportScaleSafe(this);
-	SlatePosition.X =
-	    FMath::Clamp(SlatePosition.X, ChipMarginSlate, FMath::Max(ChipMarginSlate, ViewportSlate.X - ChipMarginSlate));
+	if (ViewportSlate.X <= 0.f || ViewportSlate.Y <= 0.f)
+		return;
+	if (ChipBounds)
+	{
+		ChipBounds->SetMaxDesiredWidth(FMath::Max(1.f, ViewportSlate.X - 16.f));
+		ChipBounds->SetMaxDesiredHeight(FMath::Max(1.f, ViewportSlate.Y - 16.f));
+	}
+	if (LabelText)
+		LabelText->SetWrapTextAt(FMath::Max(1.f, ViewportSlate.X - 2.f * ChipMarginSlate - 18.f));
+	ForceLayoutPrepass();
+	const FVector2D Size = ChipBounds ? ChipBounds->GetDesiredSize() : FVector2D::ZeroVector;
+	SlatePosition.X = FMath::Clamp(SlatePosition.X, ChipMarginSlate,
+	                               FMath::Max(ChipMarginSlate, ViewportSlate.X - ChipMarginSlate - Size.X));
 	SlatePosition.Y =
-	    FMath::Clamp(SlatePosition.Y, ChipMarginSlate, FMath::Max(ChipMarginSlate, ViewportSlate.Y - ChipMarginSlate));
+	    FMath::Clamp(SlatePosition.Y, FMath::Min(ViewportSlate.Y - ChipMarginSlate, ChipMarginSlate + Size.Y),
+	                 FMath::Max(FMath::Min(ViewportSlate.Y - ChipMarginSlate, ChipMarginSlate + Size.Y),
+	                            ViewportSlate.Y - ChipMarginSlate));
 	ChipSlot->SetPosition(SlatePosition);
 }

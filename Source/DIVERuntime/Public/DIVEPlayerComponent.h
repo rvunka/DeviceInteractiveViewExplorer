@@ -11,6 +11,7 @@
 #include "Math/Vector2D.h"
 #include "UI/DIVEContextMenuStyle.h"
 #include "UI/DIVESessionChromeStyle.h"
+#include "UI/DIVEOutlinerStyle.h"
 #include "UI/DIVESessionChromeWidget.h"
 
 #if WITH_EDITOR
@@ -157,6 +158,7 @@ class DIVERUNTIME_API UDIVEPlayerComponent : public UActorComponent, public IDIV
 
 	UPROPERTY(EditAnywhere, Category = "DIVE|Session Chrome", meta = (EditCondition = "bShowSessionChrome"))
 	FDIVESessionChromeStyle ChromeStyle;
+	UPROPERTY(EditAnywhere, Category = "DIVE|Outliner") FDIVEOutlinerStyle OutlinerStyle;
 
 	UPROPERTY(EditAnywhere, Category = "DIVE|Input")
 	bool bIgnoreMoveInputInSession = true;
@@ -205,6 +207,7 @@ class DIVERUNTIME_API UDIVEPlayerComponent : public UActorComponent, public IDIV
 
 	UFUNCTION()
 	void HandleContextMenuDismissed();
+	UFUNCTION() void HandleOperationResult(const FDIVEActionResult &Result);
 
 	UFUNCTION()
 	void HandleInteractionValueChanged(UDIVEDeviceAction *Action, const FDIVEActionContext &Context,

@@ -21,6 +21,7 @@ bool UDIVEResourceClaimsSubsystem::CanAcquire(const FDIVEResourceClaimRequest &R
 }
 void UDIVEResourceClaimsSubsystem::Compact()
 {
+	const int32 PreviousRequests = Requests.Num();
 	for (auto It = Keys.CreateIterator(); It; ++It)
 		if (!It.Value().IsValid())
 			It.RemoveCurrent();
@@ -35,6 +36,8 @@ void UDIVEResourceClaimsSubsystem::Compact()
 		if (It.Value().Owners.IsEmpty())
 			It.RemoveCurrent();
 	}
+	if (Requests.Num() != PreviousRequests)
+		++Revision;
 }
 bool UDIVEResourceClaimsSubsystem::TryAcquire(const FDIVEResourceClaimRequest &Request, UObject *Owner)
 {
@@ -46,6 +49,7 @@ bool UDIVEResourceClaimsSubsystem::TryAcquire(const FDIVEResourceClaimRequest &R
 	if (!CanAcquire(Request, Owner))
 		return false;
 	Requests.Add(Owner, Request);
+	++Revision;
 	auto &Device = Devices.FindOrAdd(Request.DeviceEpoch);
 	Device.Owners.Add(Owner);
 	if (Request.bWholeDevice)
@@ -74,4 +78,5 @@ void UDIVEResourceClaimsSubsystem::Release(UObject *Owner)
 			Devices.Remove(Request->DeviceEpoch);
 	}
 	Requests.Remove(Owner);
+	++Revision;
 }

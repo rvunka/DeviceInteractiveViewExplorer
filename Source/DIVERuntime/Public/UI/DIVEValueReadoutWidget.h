@@ -15,21 +15,21 @@ class DIVERUNTIME_API UDIVEValueReadoutWidget : public UUserWidget
 {
 	GENERATED_BODY()
 
-public:
-	UDIVEValueReadoutWidget(const FObjectInitializer& ObjectInitializer);
+  public:
+	UDIVEValueReadoutWidget(const FObjectInitializer &ObjectInitializer);
 
 	UFUNCTION(BlueprintCallable, Category = "DIVE|UI")
-	void SetReadout(FText Label, const FDIVEInteractionValue& Value);
+	void SetReadout(FText Label, const FDIVEInteractionValue &Value);
 
 	UFUNCTION(BlueprintCallable, Category = "DIVE|UI")
-	void SetWorldAnchor(UPrimitiveComponent* Primitive);
+	void SetWorldAnchor(UPrimitiveComponent *Primitive);
 
 	UFUNCTION(BlueprintCallable, Category = "DIVE|UI")
 	void ClearReadout();
 
 	void TickAnchor();
 
-protected:
+  protected:
 	virtual void NativeOnInitialized() override;
 
 	void RebuildChip();
@@ -50,4 +50,8 @@ protected:
 
 	UPROPERTY(Transient)
 	TObjectPtr<class UCanvasPanelSlot> ChipSlot;
+	UPROPERTY(Transient) TObjectPtr<class USizeBox> ChipBounds;
+#if WITH_DEV_AUTOMATION_TESTS
+	friend struct FDIVEPresentationTestAccess;
+#endif
 };

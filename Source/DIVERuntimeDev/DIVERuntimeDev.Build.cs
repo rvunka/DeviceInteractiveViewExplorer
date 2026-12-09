@@ -19,13 +19,14 @@ public class DIVERuntimeDev : ModuleRules
 			"DIVERuntime"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new [] { "Json", "Slate", "SlateCore", "SharedPluginUtils" });
+		PrivateDependencyModuleNames.AddRange(new [] { "Json", "Slate", "SlateCore", "RenderCore", "RHI", "SharedPluginUtils" });
 
 		// Dump console lives in DIVEUncooked (UnrealEd). Instantiating that module
 		// from a game target constructor pulls UnrealEd and fails makefile generation.
 		if (Target.bBuildEditor)
 		{
 			PrivateDependencyModuleNames.Add("DIVEUncooked");
+			PrivateDependencyModuleNames.Add("UnrealEd");
 			PrivateDependencyModuleNames.Add("DataValidation");
 		}
 

@@ -38,7 +38,8 @@ class DIVERUNTIME_API UDIVEActionExecutor : public UObject
 	UFUNCTION(BlueprintPure, Category = "DIVE|Execution")
 	UDIVEActionExecution *GetExecution(const FDIVEActionHostHandle &Host, const FDIVEExecutionHandle &Handle) const;
 	bool Begin(UWorld *World, UDIVEInspectableComponent *Device, FDIVEContinuousActionSlot &Slot,
-	           UDIVEDeviceAction *Source, const FDIVEActionContext &Context, UObject *HostOwner = nullptr);
+	           UDIVEDeviceAction *Source, const FDIVEActionContext &Context, UObject *HostOwner = nullptr,
+	           FDIVEActionResult *OutResult = nullptr);
 	void Update(FDIVEContinuousActionSlot &Slot, const FDIVEInteractionUpdate &Update);
 	void End(FDIVEContinuousActionSlot &Slot, bool bCommit);
 	void RetireDevice(TFunction<void()> Cleanup);

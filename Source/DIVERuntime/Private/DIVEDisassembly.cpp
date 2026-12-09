@@ -342,7 +342,7 @@ void NotifyOutlinerRevision(TArrayView<UPrimitiveComponent *const> Aggregate)
 
 		if (UDIVEInspectableComponent *Inspectable = Owner->FindComponentByClass<UDIVEInspectableComponent>())
 		{
-			Inspectable->BumpOutlinerRevision();
+			Inspectable->GetRuntimeState()->NotifyPresentationChanged(Primitive, true);
 			return;
 		}
 	}
@@ -726,6 +726,35 @@ FDIVEOutlinerRow MakePrimitiveRow(UPrimitiveComponent *Primitive, const int32 In
 }
 } // namespace
 
+bool RefreshOutlinerRow(const UDIVEInspectableComponent *Inspectable, FDIVEOutlinerRow &Row)
+{
+	const auto *State = Inspectable ? Inspectable->FindRuntimeState() : nullptr;
+	const auto *Topology = State ? State->GetTopology() : nullptr;
+	const auto *Index = Topology ? Topology->PartById.Find(Row.PartId) : nullptr;
+	if (!Index)
+		return false;
+	const auto &Part = Topology->Parts[*Index];
+	if (!Part.Root.IsValid())
+		return false;
+	Row.Primitive = Part.Root.Get();
+	Row.DisplayName = FText::FromName(Part.Root->GetFName());
+	Row.bStashed = IsStashedPrimitive(Part.Root.Get());
+	Row.Status =
+	    State->IsPartSeated(Part.Root.Get()) ? EDIVEOutlinerPartStatus::Seated : EDIVEOutlinerPartStatus::Demounted;
+	Row.BlockedHolderNames.Reset();
+	if (Row.Status == EDIVEOutlinerPartStatus::Seated)
+		for (FGuid Holder : Part.Holders)
+		{
+			const auto &Child = Topology->Parts[Topology->PartById.FindChecked(Holder)];
+			if (Child.Root.IsValid() && State->IsPartSeated(Child.Root.Get()))
+			{
+				Row.Status = EDIVEOutlinerPartStatus::Blocked;
+				Row.BlockedHolderNames.Add(Child.Root->GetFName());
+			}
+		}
+	return true;
+}
+
 void BuildOutlinerRows(const UDIVEInspectableComponent *Inspectable, AActor *DeviceHost,
                        TArray<FDIVEOutlinerRow> &OutRows)
 {
@@ -746,6 +775,7 @@ void BuildOutlinerRows(const UDIVEInspectableComponent *Inspectable, AActor *Dev
 					return;
 				Added.Add(Part.Id);
 				FDIVEOutlinerRow Row;
+				Row.PartId = Part.Id;
 				Row.Primitive = Part.Root.Get();
 				Row.DisplayName = FText::FromName(Part.Root->GetFName());
 				Row.Indent = Indent;

@@ -13,13 +13,14 @@ class DIVERUNTIME_API UDIVESessionChromeWidget : public UUserWidget
 {
 	GENERATED_BODY()
 
-public:
-	UDIVESessionChromeWidget(const FObjectInitializer& ObjectInitializer);
+  public:
+	UDIVESessionChromeWidget(const FObjectInitializer &ObjectInitializer);
 
-	void SetStyle(const FDIVESessionChromeStyle& InStyle);
+	void SetStyle(const FDIVESessionChromeStyle &InStyle);
 	void SetInteractionMode(EDIVESessionInteractionMode InMode);
+	void SetFeedback(const FText &Text);
 
-protected:
+  protected:
 	virtual void NativeOnInitialized() override;
 
 	void RebuildChrome();
@@ -42,6 +43,8 @@ protected:
 
 	UPROPERTY(Transient)
 	TObjectPtr<class UTextBlock> ModeHint;
+	UPROPERTY(Transient) TObjectPtr<class UTextBlock> Feedback;
+	FText CachedFeedback;
 
 	FDIVESessionChromeStyle CachedStyle;
 	EDIVESessionInteractionMode CachedMode = EDIVESessionInteractionMode::Interact;

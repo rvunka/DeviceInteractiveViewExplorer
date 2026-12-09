@@ -1,6 +1,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "DIVEInspectableComponent.h"
+#include "DIVEDeviceRuntimeState.h"
 #include "DIVEActionExecutor.h"
 #include "DIVECompiledDeviceTopology.h"
 #include "DIVEAnchorComponent.h"
@@ -17,6 +18,18 @@ struct FDIVEOutlinerTestAccess
 	static UListView *List(UDIVEOutlinerWidget *W)
 	{
 		return W->RowList;
+	}
+	static uint64 Builds(UDIVEOutlinerWidget *W)
+	{
+		return W ? W->FullModelBuilds : 0;
+	}
+	static uint64 Created(UDIVEOutlinerWidget *W)
+	{
+		return W ? W->CreatedEntryItems : 0;
+	}
+	static void Select(UDIVEOutlinerWidget *W, int32 Index)
+	{
+		W->SelectRow(Index, false);
 	}
 	static int32 Count(UDIVEOutlinerWidget *W)
 	{
@@ -144,6 +157,11 @@ bool FDIVEWorkloadBenchmark::RunTest(const FString &)
 		auto Measure = [&](const TCHAR *Name, TFunctionRef<void()> Run, int32 MutationsPerSample = 0) {
 			for (int32 I = 0; I < 10; ++I)
 				Run();
+			auto *MetricsPresenter =
+			    Cast<UDIVEMonitorPresenter>(Player->GetDefaultSubobjectByName(TEXT("MonitorPresenter")));
+			auto *MetricsOutliner = MetricsPresenter ? MetricsPresenter->OutlinerWidget.Get() : nullptr;
+			const uint64 BeforeBuilds = FDIVEOutlinerTestAccess::Builds(MetricsOutliner);
+			const uint64 BeforeCreated = FDIVEOutlinerTestAccess::Created(MetricsOutliner);
 			FDIVECompiledDeviceTopology::ResetDiagnostics();
 			TArray<double> Samples;
 			for (int32 I = 0; I < 60; ++I)
@@ -161,10 +179,20 @@ bool FDIVEWorkloadBenchmark::RunTest(const FString &)
 			Samples.Sort();
 			Data->SetNumberField(TEXT("p50_ms"), Samples[29]);
 			Data->SetNumberField(TEXT("p95_ms"), Samples[56]);
+			Data->SetNumberField(TEXT("model_builds"), FDIVEOutlinerTestAccess::Builds(MetricsOutliner) - BeforeBuilds);
+			Data->SetNumberField(TEXT("created_entry_items"),
+			                     FDIVEOutlinerTestAccess::Created(MetricsOutliner) - BeforeCreated);
 			Data->SetNumberField(TEXT("compile_calls"), Counters.CompileCalls);
 			Data->SetNumberField(TEXT("resolve_calls"), Counters.ResolveCalls);
 			Data->SetNumberField(TEXT("uncached_query_scans"), Counters.UncachedQueryScans);
 			Data->SetNumberField(TEXT("external_mutations_per_sample"), MutationsPerSample);
+			if (FCString::Strncmp(Name, TEXT("local_"), 6) == 0)
+			{
+				TestEqual(TEXT("Local presentation does not rebuild the full model"),
+				          FDIVEOutlinerTestAccess::Builds(MetricsOutliner) - BeforeBuilds, uint64(0));
+				TestEqual(TEXT("Local presentation reuses all entry items"),
+				          FDIVEOutlinerTestAccess::Created(MetricsOutliner) - BeforeCreated, uint64(0));
+			}
 			Work->SetObjectField(Name, Data);
 		};
 		Measure(TEXT("idle_feature_tick"), [&] { Player->TickComponent(1.f / 60.f, LEVELTICK_All, nullptr); });
@@ -199,6 +227,20 @@ bool FDIVEWorkloadBenchmark::RunTest(const FString &)
 			});
 		if (auto *Outliner = Presenter->OutlinerWidget.Get())
 		{
+			int32 Selection = 1;
+			Measure(TEXT("local_selection"), [&] {
+				FDIVEOutlinerTestAccess::Select(Outliner, Selection);
+				Selection = Selection == 1 ? 2 : 1;
+			});
+			Measure(
+			    TEXT("local_presentation_update"),
+			    [&] {
+				    Device->GetRuntimeState()->NotifyPresentationChanged(Pick);
+				    Outliner->RefreshRows();
+				    Outliner->FlushPendingRowsForTests();
+			    },
+			    1);
+
 			auto *List = FDIVEOutlinerTestAccess::List(Outliner);
 			const int32 Total = FDIVEOutlinerTestAccess::Count(Outliner);
 			AddInfo(FString::Printf(TEXT("Model=%d ListItems=%d Entries=%d"), Total, List->GetListItems().Num(),

@@ -339,7 +339,7 @@ class DIVERUNTIME_API UDIVEInspectableComponent : public UActorComponent
 	/** Outliner rebuild token — bumped by Disposition / Install. */
 	int32 GetOutlinerRevision() const
 	{
-		return OutlinerRevision;
+		return FindRuntimeState() ? static_cast<int32>(GetPresentationRevisionForLegacy()) : 0;
 	}
 	void BumpOutlinerRevision();
 
@@ -382,7 +382,7 @@ class DIVERUNTIME_API UDIVEInspectableComponent : public UActorComponent
 	FDIVEContinuousActionSlot ContinuousSlot;
 
 	/** Invalidates outliner widget cache when Disposition / Install change part state. */
-	int32 OutlinerRevision = 0;
+	uint64 GetPresentationRevisionForLegacy() const;
 
 	/** Runtime copies of ActionCatalog bindings. Not serialized; rebuilt on register / catalog change. */
 	UPROPERTY(Transient)

@@ -310,8 +310,11 @@ FDIVEActionResult UDIVEActionExecutor::SubmitInternal(const FDIVEPreparedInvocat
 }
 
 bool UDIVEActionExecutor::Begin(UWorld *World, UDIVEInspectableComponent *Device, FDIVEContinuousActionSlot &Slot,
-                                UDIVEDeviceAction *Source, const FDIVEActionContext &Context, UObject *HostOwner)
+                                UDIVEDeviceAction *Source, const FDIVEActionContext &Context, UObject *HostOwner,
+                                FDIVEActionResult *OutResult)
 {
+	if (OutResult)
+		*OutResult = Reject(EDIVEActionReason::InvalidRequest);
 	if (!IsInGameThread() || IsDispatching() || bEvaluating || Slot.IsActive())
 		return false;
 	FDIVEActionContext Resolved = Context;
@@ -326,6 +329,8 @@ bool UDIVEActionExecutor::Begin(UWorld *World, UDIVEInspectableComponent *Device
 	else
 		Host = RegisterHost(HostOwner ? HostOwner : Device);
 	const FDIVEActionResult Result = SubmitInternal(PrepareInvocation(World, Host, Source, Resolved), &Slot);
+	if (OutResult)
+		*OutResult = Result;
 	UDIVEActionExecution *Record = Cast<UDIVEActionExecution>(Result.Handle.Receipt.Get());
 	const bool bAccepted = Record && Record->bAccepted;
 	if (!Record || Record->IsTerminal())
@@ -461,6 +466,10 @@ void UDIVEActionExecutor::Start(UDIVEActionExecution *Execution)
 void UDIVEActionExecutor::Publish(UDIVEActionExecution *Execution, EDIVEActionEventType Type,
                                   const FDIVEInteractionValue &Value)
 {
+
+	if (Type != EDIVEActionEventType::ValueChanged)
+		if (auto *Device = Execution->Device.Get())
+			Device->GetRuntimeState()->NotifyPresentationChanged(Execution->Context.Resolve().Target.Get());
 	FDIVEActionEvent Event;
 	Event.Type = Type;
 	Event.Result = Execution->GetResult();
