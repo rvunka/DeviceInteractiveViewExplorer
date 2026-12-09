@@ -115,6 +115,8 @@ class DIVERUNTIME_API UDIVEOutlinerWidget : public UUserWidget
 	UPROPERTY(Transient)
 	TObjectPtr<class UBorder> PanelBorder;
 
+	UPROPERTY(Transient) TObjectPtr<class USizeBox> PanelEnvelope;
+	UPROPERTY(Transient) TObjectPtr<class UScrollBox> PanelScroll;
 	UPROPERTY(Transient)
 	TObjectPtr<class UListView> RowList;
 	UPROPERTY(Transient) TArray<TObjectPtr<UDIVEOutlinerEntryData>> EntryData;
@@ -159,6 +161,7 @@ class DIVERUNTIME_API UDIVEOutlinerWidget : public UUserWidget
 
 	void ToggleCollapsed();
 	void ApplyCollapsed();
+	void UpdateViewportBounds();
 	void HandleRowClicked(int32 RowIndex);
 	void HandleRowContextMenu(int32 RowIndex, const FVector2D &ScreenPosition);
 	bool CanInstallStashedRow(const FDIVEFocusTarget &PickTarget) const;

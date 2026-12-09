@@ -6,6 +6,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
+#include "Components/ScrollBox.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/ListView.h"
 #include "Components/EditableTextBox.h"
@@ -336,13 +337,19 @@ void UDIVEOutlinerWidget::NativeOnInitialized()
 		ListSlot->SetPadding(FMargin(0.f));
 	}
 
-	if (UCanvasPanelSlot *PanelSlot = RootCanvas->AddChildToCanvas(PanelFrame))
+	PanelEnvelope = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("OutlinerViewportBounds"));
+	PanelEnvelope->SetClipping(EWidgetClipping::ClipToBounds);
+	PanelScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("OutlinerViewportScroll"));
+	PanelScroll->AddChild(PanelFrame);
+	PanelEnvelope->SetContent(PanelScroll);
+	if (UCanvasPanelSlot *PanelSlot = RootCanvas->AddChildToCanvas(PanelEnvelope))
 	{
 		PanelSlot->SetAnchors(FAnchors(0.f, 0.f, 0.f, 0.f));
 		PanelSlot->SetAlignment(FVector2D(0.f, 0.f));
 		PanelSlot->SetAutoSize(true);
 		PanelSlot->SetPosition(FVector2D(16.f, 16.f));
 	}
+	UpdateViewportBounds();
 }
 
 FReply UDIVEOutlinerWidget::NativeOnMouseButtonDown(const FGeometry &InGeometry, const FPointerEvent &InMouseEvent)
@@ -360,13 +367,13 @@ FReply UDIVEOutlinerWidget::NativeOnMouseButtonDown(const FGeometry &InGeometry,
 
 bool UDIVEOutlinerWidget::IsCursorOverPanel() const
 {
-	if (!IsInViewport() || GetVisibility() == ESlateVisibility::Collapsed || !PanelFrame ||
+	if (!IsInViewport() || GetVisibility() == ESlateVisibility::Collapsed || !PanelEnvelope ||
 	    !FSlateApplication::IsInitialized())
 	{
 		return false;
 	}
 
-	const TSharedPtr<SWidget> PanelWidget = PanelFrame->GetCachedWidget();
+	const TSharedPtr<SWidget> PanelWidget = PanelEnvelope->GetCachedWidget();
 	if (!PanelWidget.IsValid())
 	{
 		return false;
@@ -581,12 +588,22 @@ void UDIVEOutlinerWidget::SetStyle(const FDIVEOutlinerStyle &Style)
 void UDIVEOutlinerWidget::NativeTick(const FGeometry &Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
-	if (!ListSize)
+	UpdateViewportBounds();
+}
+void UDIVEOutlinerWidget::UpdateViewportBounds()
+{
+	if (!ListSize || !PanelEnvelope)
 		return;
 	const float Scale = FMath::Max(0.01f, UWidgetLayoutLibrary::GetViewportScale(this));
 	const FVector2D Size = DIVEPlayerViewport::Get(GetOwningPlayer()).Size / Scale;
+	if (Size.X <= 0.f || Size.Y <= 0.f)
+		return;
+	PanelEnvelope->SetMaxDesiredWidth(FMath::Max(1.f, Size.X - 32.f));
+	PanelEnvelope->SetMaxDesiredHeight(FMath::Max(1.f, Size.Y - 32.f));
 	ListSize->SetWidthOverride(FMath::Max(1.f, FMath::Min(CachedStyle.Width, Size.X - 46.f)));
-	ListSize->SetMaxDesiredHeight(FMath::Max(1.f, FMath::Min(CachedStyle.MaxHeight, Size.Y - 150.f)));
+	// The outer viewport scrolls chrome as well when even one list row cannot fit.
+	ListSize->SetMaxDesiredHeight(
+	    FMath::Max(1.f, FMath::Min(CachedStyle.MaxHeight, FMath::Max(CachedStyle.RowHeight, Size.Y - 150.f))));
 }
 FReply UDIVEOutlinerWidget::NativeOnKeyDown(const FGeometry &Geometry, const FKeyEvent &Event)
 {

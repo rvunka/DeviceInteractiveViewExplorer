@@ -11,6 +11,7 @@ from acceptance import PLUGIN, inputs, write_json
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
     allowed = Path("F:/repositories/DIVE-validation").resolve()
@@ -18,26 +19,34 @@ def main():
         raise SystemExit("Expected an owned acceptance run")
     runner = Path(__file__).with_name("acceptance.py")
     frozen = {name: inputs(PLUGIN / name) for name in ("Source", "Config", "Content")}
-    write_json(output / "final-source-inputs.json", frozen)
+    source_receipt = output / "final-source-inputs.json"
+    if args.resume and (not source_receipt.exists() or json.loads(source_receipt.read_text(encoding="utf-8")) != frozen):
+        raise SystemExit("Cannot resume matrix with changed source inputs")
+    write_json(source_receipt, frozen)
     def call(*arguments):
         if frozen != {name: inputs(PLUGIN / name) for name in frozen}:
             raise SystemExit("Canonical DIVE inputs changed during final matrix")
         subprocess.run([sys.executable, str(runner), *arguments, "--output", str(output)], check=True)
-    completed = []
+    progress = output / "final-matrix-progress.json"
+    completed = json.loads(progress.read_text(encoding="utf-8"))["completed"] if args.resume and progress.exists() else []
     for variant in ("on", "off", "absent"):
+        if all({"variant": variant, "configuration": config} in completed for config in ("Development", "Shipping")):
+            continue
         call("configure", "--variant", variant)
         call("build")
-        call("test", "--prefix", "DIVE.+DIVEAcceptance.GenerateFixtures+DIVEBaseline.UI.")
-        report = json.loads((output / "last-test.json").read_text())
+        call("test", "--prefix", "DIVE.+DIVEAcceptance.+DIVEBaseline.UI.")
+        report = json.loads((output / "last-test.json").read_text(encoding="utf-8"))
         write_json(output / ("final-editor-" + variant + ".json"), report)
         for configuration in ("Development", "Shipping"):
+            if {"variant": variant, "configuration": configuration} in completed:
+                continue
             call("build", "--game", "--configuration", configuration)
             if variant != "absent":
                 call("package", "--configuration", configuration)
                 call("smoke", "--configuration", configuration)
                 binaries = output / ("Package-" + configuration) / "Windows/DIVEAcceptanceHost/Binaries/Win64"
                 hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in binaries.glob("*.exe")}
-                smoke = json.loads((output / ("smoke-" + configuration + ".json")).read_text())
+                smoke = json.loads((output / ("smoke-" + configuration + ".json")).read_text(encoding="utf-8"))
                 write_json(output / ("final-package-" + variant + "-" + configuration + ".json"),
                            {"executables": hashes, "smoke": smoke})
             completed.append({"variant": variant, "configuration": configuration})
@@ -56,8 +65,8 @@ def main():
     call("configure", "--variant", "on")
     call("build")
     for x, y, dpi in ((1920, 1080, 1.5), (3840, 2160, 2)):
-        call("test", "--prefix", "DIVE.UI.", "--resx", str(x), "--resy", str(y), "--dpi", str(dpi))
-        write_json(output / ("final-ui-" + str(x) + ".json"), json.loads((output / "last-test.json").read_text()))
+        call("test", "--prefix", "DIVE.UI.+DIVEAcceptance.UI.", "--resx", str(x), "--resy", str(y), "--dpi", str(dpi))
+        write_json(output / ("final-ui-" + str(x) + ".json"), json.loads((output / "last-test.json").read_text(encoding="utf-8")))
     write_json(output / "final-matrix-progress.json", {"completed": completed, "complete": True})
 
 

@@ -53,3 +53,23 @@ KDP inputs дописываются в receipt отдельно от inputs из
 После сохранения инструмента в Git и успешной проверки архива разрешена явная
 `acceptance.py clean`. KDP-Cooked очищается отдельно после сохранения результата;
 запуск compact или clean сам по себе не означает успешную приёмку.
+
+Полная последовательная матрица: `python Tests/Acceptance/matrix.py --output <run>`.
+Она фиксирует Source/Config/Content и отклоняет их изменения между шагами.
+`--resume` продолжает только при совпадении исходного manifest и пропускает
+полностью завершённые конфигурации. UBT и UAT ожидают общий build mutex.
+Четыре packaged receipts сохраняют SHA-256 исполняемых файлов и результаты smoke
+до перезаписи package следующим вариантом. После матрицы повторяются UI DPI 1.5/2.
+
+KDP build сохраняет проверенный source archive и хеши DLL. Сборка принимается только
+при неизменности исходников до/после UBT. Runtime-проверки требуют неизменных DLL,
+DIVE Source и project Source/Config/Content, привязаны к сохранённой сборке и не
+сертифицируют последующие незасобранные изменения зависимостей. Параллельные правки
+GRIP не означают изменения уже загруженного binary. Это различие фиксируется в receipt.
+Cook использует SkipZenStore и отдельный KDP-Cooked.
+
+У UE5.8 SSGI AO есть assert на нескольких view. KDP UI/input и PIE запускаются с
+`r.SSGI.Quality=0` только в процессе проверки; Config не сохраняется. Это не приёмка
+рендеринга split-screen с SSGI. Host-only `DIVEAcceptance.UI.LiveResize` проверяет
+640×360 → исходный размер при открытом меню из 40 длинных строк, outliner и readout
+в player/split viewport; production Source этим тестом не изменяется.

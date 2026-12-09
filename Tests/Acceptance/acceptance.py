@@ -130,7 +130,7 @@ def main():
         shutil.copytree(TEMPLATES / "Source", output / "Host/Source", dirs_exist_ok=True, copy_function=copy_changed)
         shutil.copytree(TEMPLATES / "Config", output / "Host/Config", dirs_exist_ok=True, copy_function=copy_changed)
         current_project = json.loads(project.read_text(encoding="utf-8"))
-        template_project = json.loads((TEMPLATES / "DIVEAcceptanceHost.uproject").read_text())
+        template_project = json.loads((TEMPLATES / "DIVEAcceptanceHost.uproject").read_text(encoding="utf-8"))
         current_project["Modules"] = template_project["Modules"]
         current_project["DisableEnginePluginsByDefault"] = True
         for plugin in template_project["Plugins"]:
@@ -181,7 +181,7 @@ def main():
     elif args.operation == "package":
         run(output, f"package-{args.variant}-{args.configuration}", ["cmd", "/c", str(args.engine / "Engine/Build/BatchFiles/RunUAT.bat"),
             "BuildCookRun", f"-project={project}", "-noP4", "-platform=Win64", f"-clientconfig={args.configuration}",
-            "-build", "-cook", "-map=/Engine/Maps/Entry", "-stage", "-pak", "-iostore", "-archive",
+            "-build", "-ubtargs=-WaitMutex", "-cook", "-map=/Engine/Maps/Entry", "-stage", "-pak", "-iostore", "-archive",
             f"-archivedirectory={output / ('Package-' + args.configuration)}", "-unattended", "-utf8output"])
     elif args.operation == "editor-smoke":
         smoke_path = output / "smoke-Editor.json"

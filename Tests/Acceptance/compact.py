@@ -22,12 +22,12 @@ def main():
         relative = item.relative_to(output)
         parts = relative.parts
         generated = any(p in {"Binaries", "Intermediate", "Saved", "__pycache__"} or p.startswith("Package-") for p in parts)
-        if generated or parts[0] == "KDP-Cooked" or item.suffix == ".zip":
+        if generated or parts[0] == "KDP-Cooked" or (item.suffix == ".zip" and not item.name.startswith("kdp-source-")):
             continue
         if parts[0] in {"Host", "Excluded"}:
             if item.suffix not in {".h", ".cpp", ".cs", ".ini", ".json", ".uproject", ".uplugin", ".uasset"}:
                 continue
-        elif item.suffix not in {".json", ".png", ".log", ".txt"}:
+        elif item.suffix not in {".json", ".png", ".log", ".txt", ".zip"}:
             continue
         selected.append(item)
     index = {}

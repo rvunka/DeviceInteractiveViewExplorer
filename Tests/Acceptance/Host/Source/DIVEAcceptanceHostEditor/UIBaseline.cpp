@@ -1,4 +1,6 @@
 #include "Misc/AutomationTest.h"
+#include "UnrealClient.h"
+#include "UObject/StrongObjectPtr.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Actions/DIVEBuiltInActions.h"
 #include "DIVEActionExecutor.h"
@@ -122,11 +124,6 @@ struct FPresentationFixture
 	~FPresentationFixture()
 	{
 		GetMutableDefault<UUserInterfaceSettings>()->ApplicationScale = PreviousScale;
-		auto *Settings = GetMutableDefault<UUserInterfaceSettings>();
-		PreviousScale = Settings->ApplicationScale;
-		float Scale = PreviousScale;
-		if (FParse::Value(FCommandLine::Get(), TEXT("DIVEAcceptanceScale="), Scale))
-			Settings->ApplicationScale = Scale;
 		if (Session)
 			Session->EndSession();
 		if (Actor)
@@ -215,6 +212,112 @@ bool FDIVEBaselineMenuTest::RunTest(const FString &)
 			FoundReason |= Text->GetText().ToString().Contains(TEXT("Деталь занята"));
 	TestTrue(TEXT("Disabled reason is visible"), FoundReason);
 	Menu->RemoveFromParent();
+	return true;
+}
+
+namespace
+{
+class FDIVELiveResizeCommand : public IAutomationLatentCommand
+{
+	FAutomationTestBase *Test;
+	TUniquePtr<FPresentationFixture> Fixture;
+	TStrongObjectPtr<UDIVEContextMenuWidget> Menu;
+	TStrongObjectPtr<UDIVEValueReadoutWidget> Readout;
+	FIntPoint OriginalSize;
+	int32 Frames = 0;
+
+  public:
+	explicit FDIVELiveResizeCommand(FAutomationTestBase *InTest) : Test(InTest)
+	{
+	}
+	~FDIVELiveResizeCommand()
+	{
+		if (Menu)
+			Menu->RemoveFromParent();
+		if (Readout)
+			Readout->RemoveFromParent();
+		if (GEngine->GameViewport && GEngine->GameViewport->ViewportFrame && OriginalSize.X > 0)
+			GEngine->GameViewport->ViewportFrame->ResizeFrame(OriginalSize.X, OriginalSize.Y, EWindowMode::Windowed);
+	}
+	bool Update() override
+	{
+		auto *Viewport = GEngine->GameViewport.Get();
+		if (!Viewport || !Viewport->ViewportFrame || !Viewport->Viewport)
+		{
+			Test->AddError(TEXT("Live offscreen viewport required"));
+			return true;
+		}
+		if (!Fixture)
+		{
+			OriginalSize = Viewport->Viewport->GetSizeXY();
+			Fixture = MakeUnique<FPresentationFixture>();
+			if (!Fixture->PC)
+			{
+				Test->AddError(TEXT("Local owner required"));
+				return true;
+			}
+			Menu.Reset(CreateWidget<UDIVEContextMenuWidget>(Fixture->PC));
+			TArray<FDIVEContextMenuEntry> Entries;
+			for (int32 I = 0; I < 40; ++I)
+			{
+				auto &Entry = Entries.AddDefaulted_GetRef();
+				Entry.DisplayName = FText::FromString(
+				    TEXT("Очень длинное авторское название операции, которое должно помещаться в ограниченное меню"));
+				Entry.bEnabled = false;
+				Entry.Reason = EDIVEActionReason::Busy;
+			}
+			Menu->SetEntries(Entries);
+			Menu->AddToPlayerScreen(100);
+			Menu->SetScreenPosition(FVector2D(OriginalSize) - FVector2D(1, 1));
+			Readout.Reset(CreateWidget<UDIVEValueReadoutWidget>(Fixture->PC));
+			Readout->AddToPlayerScreen(101);
+			Readout->SetWorldAnchor(Fixture->Part);
+			Readout->SetReadout(FText::FromString(TEXT("Длинное название измеряемого значения с пояснением единиц")),
+			                    FDIVEInteractionValue());
+		}
+		++Frames;
+		Readout->TickAnchor();
+		if (Frames == 8)
+			Viewport->ViewportFrame->ResizeFrame(640, 360, EWindowMode::Windowed);
+		if (Frames == 16 || Frames == 24)
+		{
+			const auto Size = Viewport->Viewport->GetSizeXY();
+			Test->TestEqual(TEXT("Actual viewport resized while menu stayed open"), Size,
+			                Frames == 16 ? FIntPoint(640, 360) : OriginalSize);
+			const auto Owner = UWidgetLayoutLibrary::GetPlayerScreenWidgetGeometry(Fixture->PC);
+			auto CheckBounds = [&](const TCHAR *Name, UWidget *Widget) {
+				if (!Test->TestNotNull(Name, Widget))
+					return;
+				const auto Geometry = Widget->GetCachedGeometry();
+				const auto Extent = Geometry.GetLocalSize();
+				const FVector2D Min = Owner.AbsoluteToLocal(Geometry.LocalToAbsolute(FVector2D::ZeroVector));
+				const FVector2D Max = Owner.AbsoluteToLocal(Geometry.LocalToAbsolute(Extent));
+				Test->AddInfo(FString::Printf(TEXT("%s: min=%s max=%s owner=%s"), Name, *Min.ToString(),
+				                              *Max.ToString(), *Owner.GetLocalSize().ToString()));
+				Test->TestTrue(Name, Extent.X > 0 && Extent.Y > 0 && Min.X >= -0.5f && Min.Y >= -0.5f &&
+				                         Max.X <= Owner.GetLocalSize().X + 0.5f &&
+				                         Max.Y <= Owner.GetLocalSize().Y + 0.5f);
+			};
+			CheckBounds(TEXT("Long scroll menu remains inside owning split viewport"),
+			            Menu->GetWidgetFromName(TEXT("OuterFrame")));
+			CheckBounds(TEXT("Outliner remains inside owning split viewport"),
+			            Fixture->Presenter->OutlinerWidget->GetWidgetFromName(TEXT("OutlinerViewportBounds")));
+			CheckBounds(TEXT("Whole wrapped readout remains inside owning split viewport"),
+			            Readout->GetWidgetFromName(TEXT("ReadoutBounds")));
+			if (Frames == 16)
+				Viewport->ViewportFrame->ResizeFrame(OriginalSize.X, OriginalSize.Y, EWindowMode::Windowed);
+			else
+				return true;
+		}
+		return false;
+	}
+};
+} // namespace
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVELiveResizeTest, "DIVEAcceptance.UI.LiveResize",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVELiveResizeTest::RunTest(const FString &)
+{
+	ADD_LATENT_AUTOMATION_COMMAND(FDIVELiveResizeCommand(this));
 	return true;
 }
 #endif
