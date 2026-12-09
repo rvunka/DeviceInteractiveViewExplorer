@@ -216,10 +216,13 @@ def main():
         archive = output / "compact-evidence.zip"
         if not archive.is_file() or hashlib.sha256(archive.read_bytes()).hexdigest() != evidence.get("sha256"):
             raise SystemExit("Compact evidence archive differs from verified receipt")
-        for path in [output / "Host", *output.glob("Package-*"), output / "KDP-Cooked"]:
+        targets = [output / name for name in ("Host", "Package-Development", "Package-Shipping", "KDP-Cooked")]
+        for path in targets:
             resolved = path.resolve()
-            if not resolved.is_relative_to(output) or resolved == output or path.is_symlink():
+            if (not resolved.is_relative_to(output) or resolved == output or path.is_symlink()
+                    or (path.exists() and not path.is_dir())):
                 raise SystemExit("Unsafe generated cleanup target")
+        for path in targets:
             if path.exists():
                 shutil.rmtree(path)
 
