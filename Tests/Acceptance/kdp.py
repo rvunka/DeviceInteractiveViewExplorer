@@ -65,7 +65,7 @@ def main():
     if args.operation == "build":
         command = [str(args.engine / "Engine/Binaries/ThirdParty/DotNet/10.0/win-x64/dotnet.exe"),
                    str(args.engine / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll"),
-                   "KDPEditor", "Win64", "Development", f"-Project={project}", "-NoUBA", "-NoHotReloadFromIDE", "-WaitMutex"]
+                   "KDPEditor", "Win64", "Development", f"-Project={project}", "-NoUBA", "-NoHotReloadFromIDE", "-NoUBTMakefiles", "-WaitMutex"]
     elif args.operation in {"test", "pie"}:
         prefix = "DIVEProject.EditorPIE" if args.operation == "pie" else "DIVE.+DIVEProject.MigratedPlayerWiring"
         report = output / "Reports" / ("KDP-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + args.operation)
