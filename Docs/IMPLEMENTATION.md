@@ -2,6 +2,52 @@
 
 ## Реализация продолжения блока 5 — 09.12.2026
 
+Гигиена 09–10.12.2026 завершена. Проверенный production Source — `caf6bfd`,
+инструменты — `a0aa240` (включая `87eb083`). 5Д — ручная приёмка владельцем — открыта.
+
+Удалены дублирующий GC-массив Outliner entries, лишнее поле PanelScroll и недостижимый
+расчёт высоты меню. Сборка hint-текста Chrome унифицирована, ссылка menu button → Action
+явно включена в GC. Исправлен teardown/restart сессии из Install availability callback:
+строка удерживает owner/себя до возврата, использует snapshot и проверяет generation,
+revision/epoch и index; обход realized rows не зависит от изменяемого массива ListView.
+После callback старый SelectRow не фокусирует новую сессию. Регрессия выполняет настоящий
+Stash через typed executor, затем закрывает/перезапускает сессию из condition.
+
+Runner зеркалит source-copy без мёртвых файлов, генерирует public consumer всех headers
+Core/Runtime/Bridge и требует совпадения successful-build/package certificates с inputs
+и binaries/products. Cook caches и generated FileOpenOrder исключены из authored inputs,
+Build assets сохраняются. KDP build пересчитывает граф UBT, включая новые .cpp зависимостей.
+Prepare не затирает evidence очищенного run; compact не перезаписывает архив, проверяет
+общий compact-бюджет; при исключении runner завершает только собственное дерево процесса.
+Семь filesystem-регрессий инструментов прошли.
+
+**Проверено UE 5.8.1 / Win64:** девять конфигураций Editor/Game Development/Shipping
+с GRIP on/off/absent, по 73 Editor tests и четыре настоящих packaged smoke on/off.
+По 10 UI tests при DPI1.5/2, включая live resize и реальный hit-test последнего пункта.
+KDP: свежая Editor build, 70 runtime tests, отдельная Editor PIE, audit восьми пакетов
+без compile errors/warnings и Map_KDP cook (4119 файлов, 5.34 GiB). В обязательных
+финальных reports нет Failed/NotRun/skipped. Намеренный provider ambiguity warning
+и отдельный MESS Hand unresolved в KDP сохранены; чужой wiring не исправлялся.
+KDP UI/PIE работают с test-process `r.SSGI.Quality=0` из-за UE multi-view AO assert;
+project Config не менялся. Изолированный host и KDP имеют отдельные pinned dependency
+snapshots; рабочие Source GRIP/MESS/ACTS этим проходом не редактировались.
+
+Повторный CPU workload на 1000 parts: p50/p95 полного outliner rebuild 0.4199/0.4264 ms,
+выбора 0.0025/0.0037 ms, local update 0.0146/0.0168 ms. У двух local scopes после warm-up
+0 model rebuilds и 0 новых entry items. Full rebind 36.92/37.62 ms. До/после замера
+не наблюдались фоновые UE/dotnet/cl процессы; это scoped GT CPU без paint/GPU/FPS.
+
+Evidence: `F:/repositories/DIVE-validation/2026-12-09-hygiene/final-summary.json`,
+source/operation manifests, reports и проверенный compact-evidence.zip: 3 345 141 bytes,
+516 файлов, SHA-256 `f55b7fb259c407c45ea65144ae87a7ebffd395e3649ba28bce909d1e7b36733f`.
+Диагностические неуспешные отчёты сохранены отдельно от принятого финального набора.
+После проверки CRC/SHA-256 и сохранения tools в Git собственные Host/packages/KDP-Cooked
+удалены. Все retained runs — 44 031 725 bytes, compact-бюджет 1 GiB; новый run хранится
+до 24.12.2026 (14 дней), прежние — по их срокам. Generated-бюджет этапа 20 GiB.
+Следующий шаг — ручная приёмка удобства на пользовательских моделях и физического VR.
+
+### Предыдущий проверенный срез до гигиены — 09.12.2026
+
 **5А–5Г выполнены на зафиксированных inputs; 5Д — ручная приёмка владельцем — открыта.**
 Проверенный код — `b40340a` поверх основного прохода `08b6741`. Source/Config/Content
 DIVE совпадают с финальным manifest. Рабочие Source GRIP/MESS/ACTS этим проходом
@@ -62,7 +108,7 @@ Host, Package-Development/Shipping и KDP-Cooked очищены; рабочие 
 срок хранения 14 дней, до 23.12.2026. Активный бюджет прогона составлял 20 GiB.
 
 Следующий шаг — 5Д: приёмка удобства на пользовательских моделях и физического VR host.
-Полное соответствие эталону до неё не объявляется. Push новых commits не выполнялся.
+Полное соответствие эталону до неё не объявляется.
 
 ## Доступность доказательств — 08.12.2026
 

@@ -2,8 +2,9 @@
 
 Текущие инструменты — [Tests/Acceptance](../Tests/Acceptance/README.md): source-copy host,
 Editor corpus, optional backend matrix, persisted BP/cook/packaged runtime, UI hit-test/DPI,
-настоящая Editor PIE и read-only content audit KDP. Финальный код этапа — `b40340a`;
-матрица, KDP/PIE/audit/cook и CPU workload завершены с указанными ограничениями. Точный статус и оставшиеся проверки ведутся только в
+настоящая Editor PIE и read-only content audit KDP. Filesystem-регрессии runner
+запускаются отдельно: `python Tests/Acceptance/test_acceptance.py`. Версия проверенного
+кода, результаты матрицы/KDP и оставшиеся проверки ведутся только в
 [IMPLEMENTATION](IMPLEMENTATION.md#реализация-продолжения-блока-5--09122026).
 Source/наличие теста и прежний PASS не заменяют report соответствующего среза.
 
@@ -38,7 +39,7 @@ managed outliner создаётся. Проверка владельца выя�
 [PACKAGING RECHECK](Audits/Audit_Packaging_Recheck_2026-11-20.md). Это не выполнение
 всей приёмки нового runtime-протокола.
 
-## Текущий runtime-срез после чистки — 23.11.2026
+## Исторический runtime-срез после чистки — 23.11.2026
 
 Изолированный GRIP-on host выполняет 61 DIVE test; KDP — 60 общих tests. Absent и
 installed-disabled выполняют по 61, заменяя real Rig/Hand case на MissingBackend.
@@ -82,7 +83,8 @@ Host-only зависимости GRIP не добавлены в DIVERuntimeDev/
 Game Development/Shipping с GRIP on компилируются без RuntimeDev/Uncooked/Editor.
 Editor enabled/installed-disabled/absent — отдельные изолированные hosts. Полная
 девятиконфигурационная Game optional матрица, cook/packaged, пользовательские карты/BP,
-реальные Editor/PIE/VR и benchmarks остаются выпускным блоком 5. Native Controller
+реальные Editor/PIE/VR и benchmarks на 23.11 оставались выпускным блоком 5;
+результат продолжения — в начале IMPLEMENTATION. Native Controller
 fixtures не создают проектный Pawn и не сертифицируют ACTS/MESS wiring KDP.
 
 ## Исторический срез Prepare/claims — 22.11.2026
