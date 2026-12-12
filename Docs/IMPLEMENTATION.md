@@ -1,5 +1,50 @@
 # Реализация DIVE и приведение к эталону
 
+## Проверка UE 5.9 — 12.12.2026
+
+Проверена UE 5.9.0 CL61469031 / Win64, код `650b749` поверх DIVE `2d5fa07`;
+исправления этого среза касаются discovery/Editor tests/acceptance host, production
+Core/Runtime/Bridge не изменялись. Точные inputs — final-source-inputs.json нового run.
+
+Подтверждена ошибка UnrealVersionSelector в копии KDP 5.9: UBT включает targets
+из Tests/Acceptance/Host в rules потребляющего проекта. Такое сканирование Tests
+есть и в UE 5.8; это дефект изоляции шаблона, а не доказательство несовместимости
+runtime с 5.9. Добавлен Tests/Acceptance/.ubtignore, не попадающий внутрь создаваемого
+standalone Host. В изолированной копии отрицательный discovery case без marker
+даёт CS0101/CS0111, положительный с marker генерирует project files успешно.
+
+Реальная Editor build дополнительно выявила strict first-include у acceptance fixture
+и LNK2019 параметризованного FStartPIEForAutomationCommand: installed UE5.9 не
+экспортирует этот helper. Тест использует public RequestPlaySession с ограниченным
+ожиданием HasBegunPlay и scoped strong settings вместо бесконечного AddToRoot.
+Live-resize fixture использует GetGameViewport вместо deprecated ViewportFrame.
+Отдельная регрессия проверяет фактический старт/завершение PIE.
+
+**Результат после исправлений:** все DIVE-модули и public consumer собраны с GRIP on;
+73 runtime/UI tests; по 10 UI tests на 1920×1080/DPI1.5 и 3840×2160/DPI2; два Editor
+теста SharedPipeline/PIEStartup. Failed/NotRun отсутствуют; один ожидаемый provider
+ambiguity warning в runtime, ноль warnings в UI/Editor reports. Восемь filesystem
+регрессий runner прошли. Editor PIE проверялась с process-only r.SSGI.Quality=0;
+проверка рендеринга с SSGI этим не подменяется.
+
+Исправленные четыре файла DIVE перенесены в Plugins/DeviceInteractiveViewExplorer
+копии F:/Unreal Engine/Projects/KDP 5.9. Её Source совпадает с tested host; Source
+GRIP/SharedPluginUtils также совпадает с зависимостями проверенной копии. Повторная
+генерация KDP5.9 уже не сообщает DIVE conflict, но останавливается на
+GRIPPhysicsHostTarget в KDP.vcxproj. Чужие GRIP/MESS/VFG не редактировались.
+Общая миграция/запуск KDP5.9 не приняты. Game Development/Shipping, packaged,
+полная optional matrix, project-specific PIE и физический VR на 5.9 этим проходом
+не проверялись. Прежние полные результаты UE5.8 не являются PASS для этих gates UE5.9.
+
+Outputs — F:/repositories/DIVE-validation/2026-12-12-ue59: финальная сводка,
+receipts/inputs/reports, discovery logs и проверенный compact archive. Общий generated
+бюджет 20 GiB, compact evidence 1 GiB; срок нового run — 14 дней до 26.12.2026.
+Tools/source сохранены локальным commit `650b749`; push этого прохода не выполнялся.
+Compact archive — 1 132 812 bytes, 360 проверенных файлов, SHA-256
+`914e40c68297b9e6442c1906a7b3ec1e473e84751b69adf0e691ba7ab66f934d`.
+После CRC/SHA-256 проверки собственный Host очищен; копии KDP и пользовательские
+assets в эту очистку не входят.
+
 ## Реализация продолжения блока 5 — 09.12.2026
 
 Гигиена 09–10.12.2026 завершена. Проверенный production Source — `caf6bfd`,

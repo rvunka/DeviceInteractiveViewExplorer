@@ -7,6 +7,9 @@ Editor corpus, optional backend matrix, persisted BP/cook/packaged runtime, UI h
 кода, результаты матрицы/KDP и оставшиеся проверки ведутся только в
 [IMPLEMENTATION](IMPLEMENTATION.md#реализация-продолжения-блока-5--09122026).
 Source/наличие теста и прежний PASS не заменяют report соответствующего среза.
+Проверка UE5.9 и её ограниченный объём — [IMPLEMENTATION](IMPLEMENTATION.md#проверка-ue-59--12122026).
+Изоляция templates задаётся Tests/Acceptance/.ubtignore; PIEStartup проверяет
+реальную Editor PIE без зависимости от пользовательского Pawn.
 
 После очистки KDP/Saved 08.12.2026 manifests, отчёты, архивы и Saved-only acceptance
 hosts по путям ниже недоступны. Результаты 20–23.11 — исторические сведения;
