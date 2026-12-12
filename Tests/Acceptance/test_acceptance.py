@@ -22,6 +22,15 @@ class AcceptanceFilesystemTests(unittest.TestCase):
         self.assertTrue(self.root.is_relative_to(acceptance.VALIDATION_ROOT))
         self.temp.cleanup()
 
+    def test_discovery_barrier_does_not_hide_materialized_host(self):
+        self.assertTrue((acceptance.TEMPLATES.parent / ".ubtignore").is_file())
+        self.assertFalse(any(acceptance.TEMPLATES.rglob(".ubtignore")))
+        host = self.root / "Host"
+        import shutil
+        shutil.copytree(acceptance.TEMPLATES, host)
+        self.assertEqual(len(list((host / "Source").glob("*.Target.cs"))), 2)
+        self.assertFalse(any(host.rglob(".ubtignore")))
+
     def test_sync_removes_deleted_source_without_touching_binaries(self):
         source, target = self.root / "canonical", self.root / "Host/Plugins/fixture"
         (source / "Source").mkdir(parents=True)

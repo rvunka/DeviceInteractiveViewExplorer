@@ -89,6 +89,9 @@ bool FDIVEAuthoringPipelineTest::RunTest(const FString &)
 
 #include "Tests/AutomationEditorCommon.h"
 #include "Settings/LevelEditorPlaySettings.h"
+#include "Editor.h"
+#include "UObject/StrongObjectPtr.h"
+#include "HAL/PlatformTime.h"
 #include "DIVEPlayerComponent.h"
 #include "DIVEMonitorSession.h"
 #include "DIVEMonitorPresenter.h"
@@ -96,6 +99,49 @@ bool FDIVEAuthoringPipelineTest::RunTest(const FString &)
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
 #include "UObject/UnrealType.h"
+namespace
+{
+// The parameterized engine automation helper is not exported by installed UE 5.9.
+class FDIVEStartProjectPIECommand : public IAutomationLatentCommand
+{
+	FAutomationTestBase *Test;
+	TStrongObjectPtr<ULevelEditorPlaySettings> Settings;
+	double StartedAt = 0;
+	bool bRequested = false;
+
+  public:
+	explicit FDIVEStartProjectPIECommand(FAutomationTestBase *InTest) : Test(InTest)
+	{
+	}
+	bool Update() override
+	{
+		if (!GEditor)
+		{
+			Test->AddError(TEXT("Editor required to start PIE"));
+			return true;
+		}
+		if (!bRequested)
+		{
+			Settings.Reset(NewObject<ULevelEditorPlaySettings>());
+			Settings->SetPlayNumberOfClients(1);
+			Settings->bLaunchSeparateServer = false;
+			FRequestPlaySessionParams Params;
+			Params.EditorPlaySettings = Settings.Get();
+			StartedAt = FPlatformTime::Seconds();
+			bRequested = true;
+			GEditor->RequestPlaySession(Params);
+		}
+		if (GEditor->PlayWorld && GEditor->PlayWorld->HasBegunPlay())
+			return true;
+		if (FPlatformTime::Seconds() - StartedAt >= 30.0)
+		{
+			Test->AddError(TEXT("PIE did not begin play within 30 seconds"));
+			return true;
+		}
+		return false;
+	}
+};
+} // namespace
 DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FDIVECheckPIESession, FAutomationTestBase *, Test);
 bool FDIVECheckPIESession::Update()
 {
@@ -161,18 +207,29 @@ bool FDIVECheckPIESession::Update()
 	Actor->Destroy();
 	return true;
 }
+DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FDIVECheckPIEStartup, FAutomationTestBase *, Test);
+bool FDIVECheckPIEStartup::Update()
+{
+	Test->TestTrue(TEXT("Standalone Editor host started a real PIE world"),
+	               GEditor && GEditor->PlayWorld && GEditor->PlayWorld->HasBegunPlay());
+	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEPIEStartupTest, "DIVE.Authoring.PIEStartup",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FDIVEPIEStartupTest::RunTest(const FString &)
+{
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Engine/Maps/Entry")));
+	FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FDIVEStartProjectPIECommand>(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FDIVECheckPIEStartup(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEPIESessionTest, "DIVE.Authoring.ProjectPIESession",
                                  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FDIVEPIESessionTest::RunTest(const FString &)
 {
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Engine/Maps/Entry")));
-	FRequestPlaySessionParams Params;
-	auto *Settings = NewObject<ULevelEditorPlaySettings>();
-	Settings->SetPlayNumberOfClients(1);
-	Settings->bLaunchSeparateServer = false;
-	Settings->AddToRoot();
-	Params.EditorPlaySettings = Settings;
-	ADD_LATENT_AUTOMATION_COMMAND(FStartPIEForAutomationCommand(Params));
+	FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FDIVEStartProjectPIECommand>(this));
 	ADD_LATENT_AUTOMATION_COMMAND(FDIVECheckPIESession(this));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand);
 	return true;

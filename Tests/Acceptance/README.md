@@ -2,6 +2,10 @@
 
 `python Tests/Acceptance/acceptance.py prepare --output F:/repositories/DIVE-validation/<run> --variant on`
 создаёт source-copy host без KDP/Saved. Рабочие плагины не изменяются.
+`Tests/Acceptance/.ubtignore` исключает вложенные host templates из discovery UBT
+потребляющего проекта. Не переносить marker внутрь `Host`: созданная standalone-копия
+должна обнаруживать собственные targets/modules. Это требуется и при копировании
+всего Git-репозитория плагина в новый UE-проект.
 Варианты GRIP: `on`, `off` (установлен, выключен), `absent` (каталог исключён).
 `configure --variant <variant>` переключает уже созданную копию. Перед проверкой
 обновлённого DIVE выполнить `sync`; `sync-fixture` обновляет только host,
