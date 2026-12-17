@@ -85,6 +85,7 @@ int main(){
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source-root', type=Path, default=PLUGIN, help='Plugin snapshot to diagnose (historical pre-U1 implementation)')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--compiler', type=Path, default=Path('F:/Visual Studio/2026/VC/Tools/Llvm/x64/bin/clang++.exe'))
     args = parser.parse_args()
@@ -92,10 +93,14 @@ def main():
     allowed = Path('F:/repositories/DIVE-validation').resolve()
     if output == allowed or not output.is_relative_to(allowed):
         raise SystemExit('Expected a child of DIVE-validation')
+    plugin = args.source_root.resolve()
+    actions = plugin/'Source/DIVERuntime/Private/Actions/DIVEBuiltInActions.cpp'
+    if 'float ResolvePolarDeltaDegrees(' not in actions.read_text(encoding='utf-8'):
+        raise SystemExit('Historical reproducer requires a pre-U1 source snapshot via --source-root. Current regression: DIVE.UI.EdgeGestureAndInputCancel in UE automation.')
     output.mkdir(parents=True, exist_ok=True)
     (output/'CoreMinimal.h').write_text(SHIM, encoding='utf-8')
-    source = PLUGIN/'Source/DIVECore/Private/DIVEDriveMapping.cpp'
-    actions = PLUGIN/'Source/DIVERuntime/Private/Actions/DIVEBuiltInActions.cpp'
+    source = plugin/'Source/DIVECore/Private/DIVEDriveMapping.cpp'
+    actions = plugin/'Source/DIVERuntime/Private/Actions/DIVEBuiltInActions.cpp'
     action_text = actions.read_text(encoding='utf-8')
     start = action_text.index('float ResolvePolarDeltaDegrees(')
     opening = action_text.index('{', start)
@@ -106,7 +111,7 @@ def main():
         closing += 1
     helper = action_text[start:closing]
     (output/'probe.cpp').write_text('#include "DIVEDriveMapping.h"\nconstexpr float PolarDeadRadiusCm=1.f;\n'+helper+'\n'+PROBE, encoding='utf-8')
-    public = PLUGIN/'Source/DIVECore/Public'
+    public = plugin/'Source/DIVECore/Public'
     command = [str(args.compiler), '-std=c++17', '-O0', '-I'+str(output), '-I'+str(public),
                str(output/'probe.cpp'), str(source), '-o', str(output/'mapping-probe.exe')]
     result = subprocess.run(command, capture_output=True, text=True)

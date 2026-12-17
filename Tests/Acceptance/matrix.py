@@ -12,6 +12,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--engine", type=Path, default=Path("F:/Unreal Engine/UE_5.8"))
     args = parser.parse_args()
     output = args.output.resolve()
     allowed = Path("F:/repositories/DIVE-validation").resolve()
@@ -26,7 +27,7 @@ def main():
     def call(*arguments):
         if frozen != {name: inputs(PLUGIN / name) for name in frozen}:
             raise SystemExit("Canonical DIVE inputs changed during final matrix")
-        subprocess.run([sys.executable, str(runner), *arguments, "--output", str(output)], check=True)
+        subprocess.run([sys.executable, str(runner), *arguments, "--engine", str(args.engine), "--output", str(output)], check=True)
     progress = output / "final-matrix-progress.json"
     completed = json.loads(progress.read_text(encoding="utf-8"))["completed"] if args.resume and progress.exists() else []
     write_json(progress, {"completed": completed, "complete": False})

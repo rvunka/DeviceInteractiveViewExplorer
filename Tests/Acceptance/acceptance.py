@@ -191,6 +191,17 @@ def main():
     if not output.is_relative_to(allowed) or output == allowed:
         raise SystemExit("--output must be a child of F:/repositories/DIVE-validation")
     project = output / "Host" / "DIVEAcceptanceHost.uproject"
+    # UE 5.9 moved GPU particle CVars out of Engine into CascadeVertexFactories.
+    # RendererSettings still imports them during cook. This minimal host disables
+    # default engine plugins, so explicitly load the engine provider when present.
+    if project.is_file() and args.operation != "clean":
+        descriptor = json.loads(project.read_text(encoding="utf-8"))
+        plugins = [p for p in descriptor["Plugins"] if p["Name"] != "Cascade"]
+        if (args.engine / "Engine/Plugins/FX/Cascade/Cascade.uplugin").is_file():
+            plugins.append({"Name": "Cascade", "Enabled": True})
+        if descriptor["Plugins"] != plugins:
+            descriptor["Plugins"] = plugins
+            write_json(project, descriptor)
     recorded = json.loads((output / "inputs.json").read_text(encoding="utf-8")) if (output / "inputs.json").exists() else {}
     args.variant = args.variant or recorded.get("variant", "on")
     if args.operation not in {"prepare", "configure", "clean"} and args.variant != recorded.get("variant"):
