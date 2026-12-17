@@ -19,6 +19,7 @@
 #include "Misc/Paths.h"
 #include "Misc/Parse.h"
 #include "UObject/UnrealType.h"
+#include "UObject/UObjectHash.h"
 
 UDIVEContentAuditCommandlet::UDIVEContentAuditCommandlet()
 {
@@ -31,7 +32,7 @@ int32 UDIVEContentAuditCommandlet::Main(const FString &Params)
 {
 	if (FParse::Param(*Params, TEXT("Migrate")))
 	{
-		UE_LOG(LogTemp, Error, TEXT("Content audit is read-only. Project migration source is archived in Saved."));
+		UE_LOG(LogTemp, Error, TEXT("Content audit is read-only; it does not migrate or save project assets."));
 		return 2;
 	}
 	FString Output;
@@ -42,6 +43,9 @@ int32 UDIVEContentAuditCommandlet::Main(const FString &Params)
 	Registry.SearchAllAssets(true);
 	TArray<FAssetData> Assets;
 	Registry.GetAssetsByPath(TEXT("/Game"), Assets, true);
+    TArray<FAssetData> PluginAssets;
+    Registry.GetAssetsByPath(TEXT("/DeviceInteractiveViewExplorer"), PluginAssets, true);
+    Assets.Append(PluginAssets);
 	TArray<TSharedPtr<FJsonValue>> Rows;
 	int32 Failures = 0;
 	for (const auto &Asset : Assets)
@@ -60,6 +64,21 @@ int32 UDIVEContentAuditCommandlet::Main(const FString &Params)
 			Rows.Add(MakeShared<FJsonValueObject>(Row));
 			continue;
 		}
+        TArray<UObject *> PackageObjects;
+        GetObjectsWithPackage(Object->GetOutermost(), PackageObjects);
+        TArray<TSharedPtr<FJsonValue>> ObjectClasses;
+        for (const auto *PackageObject : PackageObjects)
+        {
+            auto Entry = MakeShared<FJsonObject>();
+            Entry->SetStringField(TEXT("object"), PackageObject->GetPathName());
+            Entry->SetStringField(TEXT("class"), PackageObject->GetClass()->GetPathName());
+            TArray<TSharedPtr<FJsonValue>> Ancestors;
+            for (auto *Class = PackageObject->GetClass()->GetSuperClass(); Class; Class=Class->GetSuperClass())
+                Ancestors.Add(MakeShared<FJsonValueString>(Class->GetPathName()));
+            Entry->SetArrayField(TEXT("ancestors"), Ancestors);
+            ObjectClasses.Add(MakeShared<FJsonValueObject>(Entry));
+        }
+        Row->SetArrayField(TEXT("object_classes"), ObjectClasses);
 		if (auto *BP = Cast<UBlueprint>(Object))
 		{
 			FCompilerResultsLog Results;

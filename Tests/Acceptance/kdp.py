@@ -12,19 +12,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=["build", "test", "pie", "audit", "cook"])
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--project-root", type=Path, default=PLUGIN.parent.parent)
     parser.add_argument("--engine", type=Path, default=Path("F:/Unreal Engine/UE_5.8"))
     args = parser.parse_args()
     output = args.output.resolve()
     allowed = Path("F:/repositories/DIVE-validation").resolve()
     if output == allowed or not output.is_relative_to(allowed) or not (output / "inputs.json").is_file():
         raise SystemExit("Use an owned acceptance run below F:/repositories/DIVE-validation")
-    kdp = PLUGIN.parent.parent
+    kdp = args.project_root.resolve()
+    if kdp not in {PLUGIN.parent.parent.resolve(), Path("F:/Unreal Engine/Projects/KDP 5.9").resolve()}:
+        raise SystemExit("Expected the canonical KDP or its explicit KDP 5.9 migration copy")
+    dive = kdp / "Plugins" / PLUGIN.name
     project = kdp / "KDP.uproject"
     def selected_inputs():
-        return {"DIVE": inputs(PLUGIN / "Source"), "project_source": inputs(kdp / "Source"),
+        return {"DIVE": inputs(dive / "Source"), "project_source": inputs(kdp / "Source"),
                 "project_config": inputs(kdp / "Config"), "project_content": inputs(kdp / "Content/Project"),
-                "GRIP": inputs(PLUGIN.parent / "GraspRigidbodyInertialPhysics/Source"),
-                "SharedPluginUtils": inputs(PLUGIN.parent / "SharedPluginUtils/Source")}
+                "GRIP": inputs(dive.parent / "GraspRigidbodyInertialPhysics/Source"),
+                "SharedPluginUtils": inputs(dive.parent / "SharedPluginUtils/Source")}
     def binary_inputs():
         files = list((kdp / "Binaries/Win64").glob("*.dll"))
         files += list((kdp / "Plugins").glob("*/Binaries/Win64/UnrealEditor-*.dll"))
@@ -35,8 +39,8 @@ def main():
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
         archive = output / ("kdp-source-" + stamp + ".zip")
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as target:
-            source_roots = {"DIVE": PLUGIN / "Source", "GRIP": PLUGIN.parent / "GraspRigidbodyInertialPhysics/Source",
-                            "SharedPluginUtils": PLUGIN.parent / "SharedPluginUtils/Source",
+            source_roots = {"DIVE": dive / "Source", "GRIP": dive.parent / "GraspRigidbodyInertialPhysics/Source",
+                            "SharedPluginUtils": dive.parent / "SharedPluginUtils/Source",
                             "project_source": kdp / "Source", "project_config": kdp / "Config"}
             for name, source in source_roots.items():
                 for relative, expected in selected[name].items():
