@@ -48,9 +48,11 @@ class DIVERUNTIME_API UDIVEContextMenuWidget : public UUserWidget
 	void SetStyle(const FDIVEContextMenuStyle &InStyle);
 	void SetEntries(const TArray<FDIVEContextMenuEntry> &Entries);
 	void SetScreenPosition(const FVector2D &InScreenPosition);
+	void FocusInitialEntry();
 
   protected:
 	virtual void NativeOnInitialized() override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry &Geometry, const FKeyEvent &Event) override;
 	virtual FReply NativeOnKeyDown(const FGeometry &InGeometry, const FKeyEvent &InKeyEvent) override;
 	virtual void NativeTick(const FGeometry &Geometry, float DeltaTime) override;
 	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry &InGeometry,
@@ -86,6 +88,7 @@ class DIVERUNTIME_API UDIVEContextMenuWidget : public UUserWidget
 	TObjectPtr<class UVerticalBox> EntryList;
 	UPROPERTY(Transient) TObjectPtr<class UScrollBox> EntryScroll;
 	UPROPERTY(Transient) TArray<TObjectPtr<class UTextBlock>> ReasonLabels;
+	UPROPERTY(Transient) TArray<TObjectPtr<UDIVEContextMenuActionButton>> ActionButtons;
 
 	UPROPERTY(Transient)
 	TArray<FDIVEContextMenuEntry> CachedEntries;

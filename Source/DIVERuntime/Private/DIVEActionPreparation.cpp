@@ -174,7 +174,7 @@ FDIVEPreparedInvocation UDIVEActionExecutor::PrepareInternal(UWorld *World, cons
 	if (HostReason == EDIVEActionReason::None && bReservation && !Capabilities.bPhysicalBackendAvailable)
 		HostReason = EDIVEActionReason::MissingBackend;
 	if (Parameters && (Parameters->IsA<UDIVEFocusAction>() || Parameters->IsA<UDIVEIsolateAction>() ||
-	                   Parameters->IsA<UDIVESimulatePhysicsAction>() || Parameters->IsA<UDIVEDeleteMeshAction>()))
+	                   Parameters->IsDevelopmentOnly()))
 	{
 		const auto *Session = Cast<UDIVEMonitorSession>(Host.Owner.Get());
 		if (HostReason == EDIVEActionReason::None &&

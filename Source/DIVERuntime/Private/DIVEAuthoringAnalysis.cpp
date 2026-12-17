@@ -126,16 +126,17 @@ FDIVEAuthoringAnalysis FDIVEAuthoringAnalysis::Analyze(const UDIVEInspectableCom
 				    (Action->IsA<UDIVEPolarDriveAction>() || Action->IsA<UDIVELinearDriveAction>()) &&
 				    !DIVE::IsKinematicControlProfile(Row.Driven.Get()))
 					Row.Reason = EDIVEActionReason::UnsupportedProfile;
-				if (Action->GetClass() == UDIVESimulatePhysicsAction::StaticClass() ||
-				    Action->GetClass() == UDIVEDeleteMeshAction::StaticClass() ||
-				    (Action->IsDevelopmentOnly() && Device->GetWorld()->WorldType == EWorldType::Editor))
+				if (Action->IsDevelopmentOnly() && Device->GetWorld()->WorldType == EWorldType::Editor)
 					Row.Reason = EDIVEActionReason::InvalidAction;
 				if (Row.Reason != EDIVEActionReason::None)
-					Error(Row.BindingId, Row.Driven.Get(),
-					      Row.Reason == EDIVEActionReason::UnsupportedProfile
-					          ? DIVE::KinematicControlProfileField(Row.Driven.Get())
-					          : TEXT("Actions/DriveTarget"),
-					      Row.Reason, TEXT("Use supported kinematic profile or migrate legacy admin action"));
+					Error(
+					    Row.BindingId, Row.Driven.Get(),
+					    Row.Reason == EDIVEActionReason::UnsupportedProfile
+					        ? DIVE::KinematicControlProfileField(Row.Driven.Get())
+					        : TEXT("Actions/DriveTarget"),
+					    Row.Reason,
+					    TEXT(
+					        "Use supported kinematic profile; debug actions belong in an explicit RuntimeDev session"));
 				Row.Availability.bVisible = true;
 				Row.Availability.bEnabled = false;
 				Row.Availability.Reason =

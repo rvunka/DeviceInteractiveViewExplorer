@@ -259,7 +259,7 @@ def main():
         report_path = output / "Reports" / (time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + args.prefix.replace(".", "-"))
         run(output, "automation", [str(args.engine / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe"), str(project),
             "/Engine/Maps/Entry", "-game", "-RenderOffscreen", f"-ResX={args.resx}", f"-ResY={args.resy}", "-ForceRes", "-windowed",
-            "-unattended", "-nosplash", "-nop4", "-nosound", "-DIVEAcceptanceGenerate", f"-ExecCmds=Automation RunTests {args.prefix}",
+            "-unattended", "-nosplash", "-nop4", "-nosound", "-DIVEAcceptanceGenerate", f"-ExecCmds=r.SSGI.Quality 0,Automation RunTests {args.prefix}",
             "-TestExit=Automation Test Queue Empty", f"-ReportExportPath={report_path}",
             f"-abslog={output / 'editor.log'}", f"-DIVEBenchmarkOutput={output / 'workload.json'}", f"-DIVEAcceptanceScreenshot={report_path / 'ui.png'}", f"-DIVEAcceptanceScale={args.dpi}"])
         if not (report_path / "index.json").exists():

@@ -138,6 +138,9 @@ class DIVERUNTIME_API UDIVEOutlinerWidget : public UUserWidget
 	UPROPERTY(Transient) TObjectPtr<class UEditableTextBox> SearchBox;
 	UPROPERTY(Transient) TObjectPtr<class UButton> FilterButton;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> FilterLabel;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> EmptyLabel;
+	UPROPERTY(Transient) TObjectPtr<class UButton> ResetFilterButton;
+	UFUNCTION() void ResetFilter();
 	FDIVEOutlinerStyle CachedStyle;
 	FString Search;
 	int32 StatusFilter = 0;

@@ -7,6 +7,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Actions/DIVEBuiltInActions.h"
 #include "DIVEActionExecutor.h"
+#include "DIVECameraRig.h"
 #include "DIVEInspectableComponent.h"
 #include "DIVEDeviceRuntimeState.h"
 #include "DIVEPlayerComponent.h"
@@ -17,6 +18,8 @@
 #include "UI/DIVESessionChromeWidget.h"
 #include "UI/DIVEValueReadoutWidget.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/Button.h"
+#include "DIVEControlProfile.h"
 #include "Components/SizeBox.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -38,6 +41,8 @@
 #include "Engine/UserInterfaceSettings.h"
 #include "Engine/GameViewportClient.h"
 #include "Misc/Parse.h"
+#include "Misc/CoreDelegates.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
@@ -214,12 +219,12 @@ bool FDIVEOutlinerPresentationTest::RunTest(const FString &)
 	auto *Search = CastChecked<UEditableTextBox>(UI->GetWidgetFromName(TEXT("PartSearch")));
 	StaticCastSharedRef<SEditableTextBox>(Search->TakeWidget())->SetText(FText::FromString(TEXT("AddedAfter")));
 	TestEqual(TEXT("Search finds a live-added part without manual scrolling"), List->GetListItems().Num(), 1);
+	FSlateApplication::Get().SetUserFocus(0, List->TakeWidget(), EFocusCause::SetDirectly);
 	const FKeyEvent Down(EKeys::Down, FModifierKeysState(), 0, false, 0, 0);
-	TestTrue(TEXT("Keyboard navigation consumed by UI"),
-	         UI->TakeWidget()->OnKeyDown(FGeometry(), Down).IsEventHandled());
+	TestTrue(TEXT("Keyboard navigation consumed by UI"), FSlateApplication::Get().ProcessKeyDownEvent(Down));
 	TestFalse(TEXT("Navigation does not begin a world gesture"), F.Session->IsSessionGestureActive());
 	const FKeyEvent Escape(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0);
-	UI->TakeWidget()->OnKeyDown(FGeometry(), Escape);
+	FSlateApplication::Get().ProcessKeyDownEvent(Escape);
 	TestEqual(TEXT("Clearing search restores the full projection"), List->GetListItems().Num(), Before + 1);
 	TestTrue(TEXT("New part remains registered"),
 	         F.Device->GetRuntimeState()->GetTopology()->FindPart(Added) != nullptr);
@@ -708,6 +713,533 @@ bool FDIVEOutlinerAvailabilityTeardownTest::RunTest(const FString &)
 		TestEqual(TEXT("Availability callback executed once"), Calls, 1);
 		TestEqual(TEXT("Presentation respects callback session lifetime"), F.Session->IsSessionActive(), Restart);
 		Scenario->DuringCondition = nullptr;
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEEdgeGestureRegression, "DIVE.UI.EdgeGestureAndInputCancel",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVEEdgeGestureRegression::RunTest(const FString &)
+{
+	for (float Radius : {0.2f, 2.f, 10.f})
+		for (float Side : {-1.f, 1.f})
+		{
+			FPresentationFixture F;
+			if (!TestTrue(TEXT("Session active"), F.Session && F.Session->IsSessionActive()))
+				return false;
+			F.Session->EndSession();
+			F.Device->UnregisterDevice();
+			auto *Rotary = NewObject<UDIVERotaryDriveAction>(F.Device);
+			Rotary->Axis = EDIVEDriveAxis::Y;
+			F.Device->Bindings[0].Actions = {Rotary};
+			TestEqual(TEXT("Register rotary profile"), F.Device->RegisterDevice(), EDIVEActionReason::None);
+			TestTrue(TEXT("Reopen"), F.Device->RequestInspection(F.PC, FDIVESessionParams()));
+			auto Context =
+			    F.Device->MakeActionContext(FDIVEFocusTarget::FromPrimitive(F.Part, NAME_None), F.Part->GetFName(), {},
+			                                FHitResult(), F.Device->Bindings[0].BindingId);
+			const FVector Center = F.Part->GetComponentLocation();
+			Context.PickHit.bBlockingHit = true;
+			Context.PickHit.ImpactPoint = Center + FVector(Side * Radius, 0, 0);
+			Context.bHasViewSample = true;
+			Context.ViewLocation = Center + FVector(-100, .1, 0);
+			Context.ViewRotation = FRotator::ZeroRotator;
+			Context.PickRayDir = (Context.PickHit.ImpactPoint - Context.ViewLocation).GetSafeNormal();
+			const auto Before = F.Part->GetRelativeRotation().Quaternion();
+			TestTrue(TEXT("Start side gesture"), F.Session->TryBeginContinuousAction(Rotary, Context));
+			FDIVEInteractionUpdate Update;
+			Update.ViewLocation = Context.ViewLocation;
+			Update.ViewRotation = Context.ViewRotation;
+			Update.PickRayDir = FVector(1, 1, 1).GetSafeNormal();
+			Update.ScreenDelta = FVector2D(.04, -2);
+			F.Session->UpdateActiveInteraction(Update);
+			const auto Delta = (Before.Inverse() * F.Part->GetRelativeRotation().Quaternion()).Rotator();
+			TestTrue(TEXT("Small side drag cannot jump by a half revolution"), FMath::Abs(Delta.Pitch) < 2.f);
+			TestTrue(TEXT("Grabbed surface follows upward drag on either rim"),
+			         (Before.Inverse() * F.Part->GetRelativeRotation().Quaternion())
+			                 .RotateVector(FVector(Side * Radius, 0, 0))
+			                 .Z > 0.f);
+			F.Player->HandlePrimaryActionCanceled();
+			TestFalse(TEXT("Canceled input closes gesture"), F.Session->IsSessionGestureActive());
+			TestTrue(TEXT("Canceled input restores pose"),
+			         Before.Equals(F.Part->GetRelativeRotation().Quaternion(), .001f));
+		}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEGestureGeometryMatrix, "DIVE.UI.GestureGeometryMatrix",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVEGestureGeometryMatrix::RunTest(const FString &)
+{
+	for (const auto Axis : {EDIVEDriveAxis::X, EDIVEDriveAxis::Y, EDIVEDriveAxis::Z})
+		for (const float Radius : {0.2f, 1.f, 10.f})
+			for (const float Side : {-1.f, 1.f})
+				for (const bool Scaled : {false, true})
+					for (const int32 Fps : {30, 120})
+					{
+						FPresentationFixture F;
+						if (!F.Session || !F.Session->IsSessionActive())
+							return false;
+						F.Session->EndSession();
+						F.Device->UnregisterDevice();
+						F.Base->SetWorldScale3D(Scaled ? FVector(2, 1, 1) : FVector::OneVector);
+						auto *Rotary = NewObject<UDIVERotaryDriveAction>(F.Device);
+						Rotary->Axis = Axis;
+						Rotary->bLimitAngle = false;
+						F.Device->Bindings[0].Actions = {Rotary};
+						if (!TestEqual(TEXT("Geometry profile registers"), F.Device->RegisterDevice(),
+						               EDIVEActionReason::None))
+							return false;
+						F.Device->RequestInspection(F.PC, FDIVESessionParams());
+						const FVector A = Axis == EDIVEDriveAxis::X   ? FVector::ForwardVector
+						                  : Axis == EDIVEDriveAxis::Y ? FVector::RightVector
+						                                              : FVector::UpVector;
+						const FVector Rim =
+						    (Axis == EDIVEDriveAxis::X ? FVector::RightVector : FVector::ForwardVector) * Radius * Side;
+						const auto Frame = F.Base->GetComponentTransform();
+						const FVector Center = F.Part->GetComponentLocation();
+						auto Context =
+						    F.Device->MakeActionContext(FDIVEFocusTarget::FromPrimitive(F.Part), F.Part->GetFName(), {},
+						                                FHitResult(), F.Device->Bindings[0].BindingId);
+						Context.PickHit.bBlockingHit = true;
+						Context.PickHit.ImpactPoint = Center + Frame.TransformVector(Rim);
+						Context.bHasViewSample = true;
+						Context.ViewLocation = Center - Frame.TransformVector(Rim).GetSafeNormal() * 100.f +
+						                       Frame.TransformVector(A) * .01f;
+						Context.ViewRotation = (Center - Context.ViewLocation).Rotation();
+						Context.PickRayDir = (Context.PickHit.ImpactPoint - Context.ViewLocation).GetSafeNormal();
+						const auto Baseline = F.Part->GetRelativeTransform();
+						if (!TestTrue(TEXT("Edge geometry Begin"),
+						              F.Session->TryBeginContinuousAction(Rotary, Context)))
+							return false;
+						const FVector Tangent = Frame.TransformVector(FVector::CrossProduct(A, Rim));
+						const FVector Right = Context.ViewRotation.RotateVector(FVector::RightVector);
+						const FVector Up = Context.ViewRotation.RotateVector(FVector::UpVector);
+						const FVector2D Direction =
+						    FVector2D(FVector::DotProduct(Tangent, Right), -FVector::DotProduct(Tangent, Up))
+						        .GetSafeNormal();
+						for (int32 Step = 0; Step < Fps; ++Step)
+						{
+							FDIVEInteractionUpdate Update;
+							Update.ViewLocation = Context.ViewLocation;
+							Update.ViewRotation = Context.ViewRotation;
+							// Deliberately jump the ray to the opposite rim. Screen motion remains consistent.
+							Update.PickRayDir =
+							    (Center - Frame.TransformVector(Rim) - Update.ViewLocation).GetSafeNormal();
+							Update.ScreenDelta = Direction * (60.f / Fps);
+							Update.DeltaTime = 1.f / Fps;
+							F.Session->UpdateActiveInteraction(Update);
+						}
+						TestTrue(TEXT("Edge X/Y/Z near/far and scale produce the same 15 degree gesture at 30/120 fps"),
+						         F.Part->GetRelativeRotation().Quaternion().Equals(
+						             FQuat(A, FMath::DegreesToRadians(15.f)), .001f));
+						F.Player->HandlePrimaryActionCanceled();
+						TestTrue(TEXT("Geometry Cancel restores the complete baseline"),
+						         F.Part->GetRelativeTransform().Equals(Baseline, .001f));
+
+						// Face-on mapping follows the pointer's angular path, independent of physical radius.
+						Context.bHasViewSample = true;
+						Context.ViewLocation = Center - Frame.TransformVector(A).GetSafeNormal() * 100.f * Side;
+						Context.ViewRotation = (Center - Context.ViewLocation).Rotation();
+						Context.PickRayDir = (Context.PickHit.ImpactPoint - Context.ViewLocation).GetSafeNormal();
+						if (!TestTrue(TEXT("Face geometry Begin"),
+						              F.Session->TryBeginContinuousAction(Rotary, Context)))
+							return false;
+						FDIVEInteractionUpdate Update;
+						Update.ViewLocation = Context.ViewLocation;
+						Update.ViewRotation = Context.ViewRotation;
+						Update.PickRayDir = Context.PickRayDir;
+						F.Session->UpdateActiveInteraction(Update);
+						for (int32 Step = 1; Step <= Fps; ++Step)
+						{
+							const FVector Point =
+							    Center + Frame.TransformVector(
+							                 FQuat(A, FMath::DegreesToRadians(10.f * Step / Fps)).RotateVector(Rim));
+							Update.PickRayDir = (Point - Update.ViewLocation).GetSafeNormal();
+							Update.ScreenDelta = FVector2D(0, -100.f / Fps);
+							Update.DeltaTime = 1.f / Fps;
+							F.Session->UpdateActiveInteraction(Update);
+						}
+						TestTrue(
+						    TEXT("Face X/Y/Z front/back, radius, nonuniform scale and fps preserve 10 degree path"),
+						    F.Part->GetRelativeRotation().Quaternion().Equals(FQuat(A, FMath::DegreesToRadians(10.f)),
+						                                                      .001f));
+						F.Player->HandlePrimaryActionCanceled();
+					}
+	FPresentationFixture F;
+	F.Base->SetRelativeScale3D(FVector(-1, 1, 1));
+	TestFalse(TEXT("Negative scale is rejected"), DIVE::IsKinematicControlProfile(F.Part));
+	F.Part->SetRelativeScale3D(FVector(-1, 1, 1));
+	TestFalse(TEXT("Two mirrored transforms remain unsupported even when world scale is positive"),
+	          DIVE::IsKinematicControlProfile(F.Part));
+	F.Part->SetRelativeScale3D(FVector::OneVector);
+	F.Base->SetRelativeScale3D(FVector(0, 1, 1));
+	TestFalse(TEXT("Zero scale is rejected"), DIVE::IsKinematicControlProfile(F.Part));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEKeyboardChromeControls, "DIVE.UI.KeyboardSearchAndChromeControls",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVEKeyboardChromeControls::RunTest(const FString &)
+{
+	FPresentationFixture F;
+	if (!F.Session || !F.Session->IsSessionActive())
+		return false;
+	auto *Outliner = F.Presenter->OutlinerWidget.Get();
+	auto *Chrome = F.Presenter->SessionChromeWidget.Get();
+	Layout(Outliner);
+	Layout(Chrome);
+	auto *Search = CastChecked<UEditableTextBox>(Outliner->GetWidgetFromName(TEXT("PartSearch")));
+	auto *Reset = CastChecked<UButton>(Outliner->GetWidgetFromName(TEXT("ResetFilter")));
+	const int32 User = F.Local->GetSlateUser()->GetUserIndex();
+	auto Press = [&](UWidget *Widget) {
+		FSlateApplication::Get().SetUserFocus(User, Widget->TakeWidget(), EFocusCause::SetDirectly);
+		const FKeyEvent Enter(EKeys::Enter, FModifierKeysState(), User, false, 0, 0);
+		FSlateApplication::Get().ProcessKeyDownEvent(Enter);
+		FSlateApplication::Get().ProcessKeyUpEvent(Enter);
+	};
+	StaticCastSharedRef<SEditableTextBox>(Search->TakeWidget())->SetText(FText::FromString(TEXT("NoSuchPart")));
+	TestEqual(TEXT("No-match reset is reachable"), Reset->GetVisibility(), ESlateVisibility::Visible);
+	FSlateApplication::Get().SetUserFocus(User, Search->TakeWidget(), EFocusCause::SetDirectly);
+	F.Player->HandleExitSession();
+	TestTrue(TEXT("Text focus suppresses world exit"), F.Session->IsSessionActive());
+	Press(Reset);
+	TestTrue(TEXT("Keyboard button clears search"), Search->GetText().IsEmpty());
+	TestEqual(TEXT("Reset hides when all filters are cleared"), Reset->GetVisibility(), ESlateVisibility::Collapsed);
+	auto *Physical = CastChecked<UButton>(Chrome->GetWidgetFromName(TEXT("PhysicalCommand")));
+	Press(Physical);
+	TestEqual(TEXT("Keyboard command selects Physical"), F.Session->GetInteractionMode(),
+	          EDIVESessionInteractionMode::Physical);
+	Press(CastChecked<UButton>(Chrome->GetWidgetFromName(TEXT("InteractCommand"))));
+	TestEqual(TEXT("Keyboard command selects Interact"), F.Session->GetInteractionMode(),
+	          EDIVESessionInteractionMode::Interact);
+	Press(CastChecked<UButton>(Chrome->GetWidgetFromName(TEXT("ExitCommand"))));
+	TestFalse(TEXT("Keyboard exit ends this session"), F.Session->IsSessionActive());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEMenuKeyboardRouting, "DIVE.UI.MenuKeyboardRoutingAndFocusReturn",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVEMenuKeyboardRouting::RunTest(const FString &)
+{
+	FPresentationFixture F;
+	if (!F.Session || !F.Session->IsSessionActive())
+		return false;
+	F.Session->EndSession();
+	F.Device->UnregisterDevice();
+	auto *First = NewObject<UDIVENotifyAction>(F.Device);
+	auto *Last = NewObject<UDIVENotifyAction>(F.Device);
+	First->DisplayName = FText::FromString(TEXT("First"));
+	Last->DisplayName = FText::FromString(TEXT("Last"));
+	F.Device->Bindings[0].Actions = {First, NewObject<UDIVEInstallPartAction>(F.Device), Last};
+	if (!TestEqual(TEXT("Keyboard menu profile registers"), F.Device->RegisterDevice(), EDIVEActionReason::None))
+		return false;
+	F.Device->RequestInspection(F.PC, FDIVESessionParams());
+	auto *Search = CastChecked<UEditableTextBox>(F.Presenter->OutlinerWidget->GetWidgetFromName(TEXT("PartSearch")));
+	const int32 User = F.Local->GetSlateUser()->GetUserIndex();
+	auto Key = [&](FKey Value) {
+		FKeyEvent Event(Value, FModifierKeysState(), User, false, 0, 0);
+		FSlateApplication::Get().ProcessKeyDownEvent(Event);
+		FSlateApplication::Get().ProcessKeyUpEvent(Event);
+	};
+	FSlateApplication::Get().SetUserFocus(User, Search->TakeWidget(), EFocusCause::SetDirectly);
+	const auto BeforeFocus = FSlateApplication::Get().GetUserFocusedWidget(User);
+	if (!TestTrue(TEXT("Keyboard menu opens"),
+	              F.Session->OpenContextMenuForPick(FDIVEFocusTarget::FromPrimitive(F.Part), FVector2D(250, 200))))
+		return false;
+	auto *Menu = F.Presenter->ContextMenuWidget.Get();
+	Layout(Menu);
+	TArray<UWidget *> Widgets;
+	Menu->WidgetTree->GetAllWidgets(Widgets);
+	UDIVEContextMenuActionButton *A = nullptr, *B = nullptr;
+	for (auto *Widget : Widgets)
+		if (auto *Button = Cast<UDIVEContextMenuActionButton>(Widget))
+		{
+			if (Button->Action == First)
+				A = Button;
+			if (Button->Action == Last)
+				B = Button;
+		}
+	if (!TestNotNull(TEXT("First menu action"), A) || !TestNotNull(TEXT("Last menu action"), B))
+		return false;
+	TestTrue(TEXT("Opening focuses the first enabled action"), A->HasUserFocus(F.PC));
+	Key(EKeys::Down);
+	TestTrue(TEXT("Down skips the disabled Install row"), B->HasUserFocus(F.PC));
+	Key(EKeys::Up);
+	TestTrue(TEXT("Up returns to first action"), A->HasUserFocus(F.PC));
+	Key(EKeys::Tab);
+	TestTrue(TEXT("Tab remains in menu actions"), B->HasUserFocus(F.PC));
+	Key(EKeys::Home);
+	TestTrue(TEXT("Home selects first enabled action"), A->HasUserFocus(F.PC));
+	Key(EKeys::End);
+	TestTrue(TEXT("End selects last enabled action"), B->HasUserFocus(F.PC));
+	Key(EKeys::Escape);
+	TestFalse(TEXT("Escape dismisses the menu"), F.Session->IsContextMenuOpen());
+	TestTrue(TEXT("Dismiss restores the exact preceding search focus"),
+	         FSlateApplication::Get().GetUserFocusedWidget(User) == BeforeFocus);
+	TStrongObjectPtr<UDIVETestActionValueSink> Events(NewObject<UDIVETestActionValueSink>());
+	F.Device->OnActionExecuted.AddDynamic(Events.Get(), &UDIVETestActionValueSink::HandleExecuted);
+	F.Session->OpenContextMenuForPick(FDIVEFocusTarget::FromPrimitive(F.Part), FVector2D(250, 200));
+	Key(EKeys::Enter);
+	TestEqual(TEXT("Enter dispatches one typed action"), Events->ExecutedCount, 1);
+	TestFalse(TEXT("Enter closes menu"), F.Session->IsContextMenuOpen());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEControlMovingParentMatrix, "DIVE.UI.ControlsMovingParentAndProjectionChanges",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVEControlMovingParentMatrix::RunTest(const FString &)
+{
+	for (int32 Kind = 0; Kind < 3; ++Kind)
+		for (auto Axis : {EDIVEDriveAxis::X, EDIVEDriveAxis::Y, EDIVEDriveAxis::Z})
+			for (int32 Fps : {30, 120})
+			{
+				FPresentationFixture F;
+				if (!F.Session || !F.Session->IsSessionActive())
+					return false;
+				F.Session->EndSession();
+				F.Device->UnregisterDevice();
+				F.Base->SetWorldScale3D(FVector(2, 1, 1));
+				const FVector A = Axis == EDIVEDriveAxis::X   ? FVector::ForwardVector
+				                  : Axis == EDIVEDriveAxis::Y ? FVector::RightVector
+				                                              : FVector::UpVector;
+				const FVector Rim = Axis == EDIVEDriveAxis::X ? FVector::RightVector : FVector::ForwardVector;
+				UDIVEContinuousDeviceAction *Action;
+				if (Kind == 0)
+				{
+					auto *Linear = NewObject<UDIVELinearDriveAction>(F.Device);
+					Linear->Axis = Axis;
+					Linear->bLimitTravel = false;
+					Action = Linear;
+				}
+				else if (Kind == 1)
+				{
+					auto *Rotary = NewObject<UDIVERotaryDriveAction>(F.Device);
+					Rotary->Axis = Axis;
+					Rotary->bLimitAngle = false;
+					Action = Rotary;
+				}
+				else
+				{
+					auto *Threaded = NewObject<UDIVEThreadedDriveAction>(F.Device);
+					Threaded->Axis = Axis;
+					Threaded->DegreesPerPixel = .25f;
+					Action = Threaded;
+				}
+				F.Device->Bindings[0].Actions = {Action};
+				if (!TestEqual(TEXT("Moving-parent profile registers"), F.Device->RegisterDevice(),
+				               EDIVEActionReason::None))
+					return false;
+				F.Device->RequestInspection(F.PC, FDIVESessionParams());
+				const auto Frame = F.Base->GetComponentTransform();
+				const auto Baseline = F.Part->GetRelativeTransform();
+				const auto Center = F.Part->GetComponentLocation();
+				auto Context = F.Device->MakeActionContext(FDIVEFocusTarget::FromPrimitive(F.Part), F.Part->GetFName(),
+				                                           {}, FHitResult(), F.Device->Bindings[0].BindingId);
+				Context.PickHit.bBlockingHit = true;
+				Context.PickHit.ImpactPoint = Center + Frame.TransformVector(Rim);
+				Context.bHasViewSample = true;
+				Context.ViewLocation = Center - Frame.TransformVector(Kind == 0 ? A : Rim).GetSafeNormal() * 100.f;
+				Context.ViewRotation = (Center - Context.ViewLocation).Rotation();
+				Context.PickRayDir = (Center - Context.ViewLocation).GetSafeNormal();
+				if (!TestTrue(TEXT("Moving-parent action begins"),
+				              F.Session->TryBeginContinuousAction(Action, Context)))
+					return false;
+				FVector2D Direction(1, 0);
+				if (Kind != 0)
+				{
+					const auto Tangent = Frame.TransformVector(FVector::CrossProduct(A, Rim));
+					Direction =
+					    FVector2D(FVector::DotProduct(Tangent, Context.ViewRotation.RotateVector(FVector::RightVector)),
+					              -FVector::DotProduct(Tangent, Context.ViewRotation.RotateVector(FVector::UpVector)))
+					        .GetSafeNormal();
+				}
+				for (int32 Step = 0; Step < Fps; ++Step)
+				{
+					F.Base->SetWorldLocation(FVector(.01f * Step, .02f * Step, .005f * Step));
+					F.Base->SetWorldRotation(FRotator(0, 10.f * Step / Fps, 0));
+					FDIVEInteractionUpdate Update;
+					Update.ViewLocation = Context.ViewLocation;
+					Update.ViewRotation = Context.ViewRotation;
+					Update.PickRayDir = Step % 2 ? FVector(1, 1, 1).GetSafeNormal() : Context.PickRayDir;
+					Update.ScreenDelta = Direction * (60.f / Fps);
+					Update.DeltaTime = 1.f / Fps;
+					F.Session->UpdateActiveInteraction(Update);
+				}
+				if (Kind == 0)
+					TestTrue(TEXT("Linear retains 6 local cm despite changed projection/parent"),
+					         F.Part->GetRelativeLocation().Equals(A * 6.f, .002f));
+				else
+					TestTrue(TEXT("Rotary/Threaded retain 15 degrees despite changed projection/parent"),
+					         F.Part->GetRelativeRotation().Quaternion().Equals(FQuat(A, FMath::DegreesToRadians(15.f)),
+					                                                           .002f));
+				const auto ExternalParentPose = F.Base->GetComponentTransform();
+				F.Player->HandlePrimaryActionCanceled();
+				TestTrue(TEXT("Cancel restores only the driven control baseline"),
+				         F.Part->GetRelativeTransform().Equals(Baseline, .002f));
+				TestTrue(TEXT("Cancel preserves external parent movement"),
+				         F.Base->GetComponentTransform().Equals(ExternalParentPose, .002f));
+			}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEExplicitHostView, "DIVE.UI.ExplicitHostViewIsolation",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVEExplicitHostView::RunTest(const FString &)
+{
+	FPresentationFixture A, B;
+	if (!A.Session || !B.Session || !A.Session->IsSessionActive() || !B.Session->IsSessionActive())
+		return false;
+	B.Session->EndSession();
+	if (!TestTrue(TEXT("Both local players inspect the same device"),
+	              A.Device->RequestInspection(B.PC, FDIVESessionParams())))
+		return false;
+	auto *RigA = A.Session->GetActiveCameraRig();
+	auto *RigB = B.Session->GetActiveCameraRig();
+	if (!RigA || !RigB)
+		return false;
+	RigA->SetActorLocation(FVector(100, 200, 300));
+	RigA->SetActorRotation(FRotator(5, 30, 10));
+	RigB->SetActorLocation(FVector(-100, -200, 500));
+	RigB->SetActorRotation(FRotator(-5, 170, -10));
+	const auto Pick = FDIVEFocusTarget::FromPrimitive(A.Part);
+	const auto CA = A.Device->MakeHostActionContext(A.Session->GetActionHost(A.Device), Pick, A.Part->GetFName());
+	const auto CB = A.Device->MakeHostActionContext(B.Session->GetActionHost(A.Device), Pick, A.Part->GetFName());
+	TestTrue(TEXT("Player A receives only its own camera"), CA.ViewLocation.Equals(RigA->GetActorLocation()));
+	TestTrue(TEXT("Player B receives only its own camera"), CB.ViewLocation.Equals(RigB->GetActorLocation()));
+	TestTrue(TEXT("No-hit pointer ray uses the scoped camera orientation"),
+	         CB.PickRayDir.Equals(RigB->GetActorForwardVector(), .001f));
+	const auto Headless = A.Device->MakeActionContext(Pick, A.Part->GetFName(), {}, FHitResult(), NAME_None, true,
+	                                                  FVector(7, 8, 9), FRotator(0, 90, 0));
+	TestTrue(TEXT("Headless view stays explicit while two monitor sessions exist"),
+	         Headless.ViewLocation.Equals(FVector(7, 8, 9)));
+	TestTrue(TEXT("Headless fallback ray follows its supplied view"),
+	         Headless.PickRayDir.Equals(FVector::RightVector, .001f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEFocusLossCancellation, "DIVE.UI.OwnerFocusAndApplicationCancel",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVEFocusLossCancellation::RunTest(const FString &)
+{
+	FPresentationFixture A, B;
+	if (!A.Session || !B.Session || !A.Session->IsSessionActive() || !B.Session->IsSessionActive())
+		return false;
+	const auto CA =
+	    A.Device->MakeHostActionContext(A.Session->GetActionHost(A.Device), FDIVEFocusTarget::FromPrimitive(A.Part),
+	                                    A.Part->GetFName(), {}, FHitResult(), A.Device->Bindings[0].BindingId);
+	const auto CB =
+	    B.Device->MakeHostActionContext(B.Session->GetActionHost(B.Device), FDIVEFocusTarget::FromPrimitive(B.Part),
+	                                    B.Part->GetFName(), {}, FHitResult(), B.Device->Bindings[0].BindingId);
+	auto *AA = CastChecked<UDIVEContinuousDeviceAction>(A.Device->Bindings[0].Actions[0]);
+	auto *AB = CastChecked<UDIVEContinuousDeviceAction>(B.Device->Bindings[0].Actions[0]);
+	auto &Slate = FSlateApplication::Get();
+	const int32 UserA = Slate.GetUserIndexForController(A.Local->GetControllerId());
+	const int32 UserB = Slate.GetUserIndexForController(B.Local->GetControllerId());
+	const bool CreatedA = !Slate.GetUser(UserA).IsValid(), CreatedB = !Slate.GetUser(UserB).IsValid();
+	for (int32 User : {UserA, UserB})
+	{
+		// Slate creates hardware users on first input, as it does for a real second controller.
+		const FKeyEvent Connect(EKeys::F12, FModifierKeysState(), User, false, 0, 0);
+		Slate.ProcessKeyDownEvent(Connect);
+		Slate.ProcessKeyUpEvent(Connect);
+	}
+	if (!TestTrue(TEXT("Both hardware Slate users are registered"),
+	              Slate.GetUser(UserA).IsValid() && Slate.GetUser(UserB).IsValid()))
+		return false;
+	ON_SCOPE_EXIT
+	{
+		if (CreatedB)
+			Slate.UnregisterUser(UserB);
+		if (CreatedA)
+			Slate.UnregisterUser(UserA);
+	};
+	Slate.SetUserFocusToGameViewport(UserA);
+	Slate.SetUserFocusToGameViewport(UserB);
+	TestTrue(TEXT("Owner A gesture starts"), A.Session->TryBeginContinuousAction(AA, CA));
+	TestTrue(TEXT("Owner B gesture starts independently"), B.Session->TryBeginContinuousAction(AB, CB));
+	auto *Search = A.Presenter->OutlinerWidget->GetWidgetFromName(TEXT("PartSearch"));
+	Slate.SetUserFocus(UserA, Search->TakeWidget(), EFocusCause::SetDirectly);
+	TestFalse(TEXT("Owner-local UI focus loss cancels A"), A.Session->IsSessionGestureActive());
+	TestTrue(TEXT("Other local player's gesture remains owned"), B.Session->IsSessionGestureActive());
+	FCoreDelegates::ApplicationWillDeactivateDelegate.Broadcast();
+	TestFalse(TEXT("Application deactivation cancels remaining local gestures"), B.Session->IsSessionGestureActive());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEScreenAndRayMotion, "DIVE.UI.ScreenSampleRebaseAndRayOnlyMotion",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVEScreenAndRayMotion::RunTest(const FString &)
+{
+	for (int32 Kind = 0; Kind < 3; ++Kind)
+	{
+		FPresentationFixture F;
+		if (!F.Session || !F.Session->IsSessionActive())
+			return false;
+		F.Session->EndSession();
+		F.Device->UnregisterDevice();
+		F.Base->SetWorldScale3D(FVector(2, 1, 1));
+		UDIVEContinuousDeviceAction *Action;
+		if (Kind == 0)
+		{
+			auto *Linear = NewObject<UDIVELinearDriveAction>(F.Device);
+			Linear->Axis = EDIVEDriveAxis::X;
+			Linear->bLimitTravel = false;
+			Action = Linear;
+		}
+		else if (Kind == 1)
+		{
+			auto *Rotary = NewObject<UDIVERotaryDriveAction>(F.Device);
+			Rotary->Axis = EDIVEDriveAxis::Y;
+			Rotary->bLimitAngle = false;
+			Action = Rotary;
+		}
+		else
+		{
+			auto *Threaded = NewObject<UDIVEThreadedDriveAction>(F.Device);
+			Threaded->Axis = EDIVEDriveAxis::Y;
+			Action = Threaded;
+		}
+		F.Device->Bindings[0].Actions = {Action};
+		if (!TestEqual(TEXT("Pointer source profile registers"), F.Device->RegisterDevice(), EDIVEActionReason::None))
+			return false;
+		F.Device->RequestInspection(F.PC, FDIVESessionParams());
+		const auto Baseline = F.Part->GetRelativeTransform();
+		auto Context =
+		    F.Device->MakeHostActionContext(F.Session->GetActionHost(F.Device), FDIVEFocusTarget::FromPrimitive(F.Part),
+		                                    F.Part->GetFName(), {}, FHitResult(), F.Device->Bindings[0].BindingId);
+		const auto Center = F.Part->GetComponentLocation();
+		Context.bHasViewSample = true;
+		Context.ViewLocation = Center - FVector(0, 100, 0);
+		Context.ViewRotation = FRotator(0, 90, 0);
+		Context.PickHit.bBlockingHit = true;
+		Context.PickHit.ImpactPoint = Center + F.Base->GetComponentTransform().TransformVector(FVector(2, 0, 0));
+		Context.PickRayDir = (Context.PickHit.ImpactPoint - Context.ViewLocation).GetSafeNormal();
+		if (!TestTrue(TEXT("Pointer source action begins"), F.Session->TryBeginContinuousAction(Action, Context)))
+			return false;
+		FDIVEInteractionUpdate Update;
+		Update.ViewLocation = Context.ViewLocation;
+		Update.ViewRotation = Context.ViewRotation;
+		Update.PickRayDir = Context.PickRayDir;
+		Update.bHasScreenSample = true;
+		F.Session->UpdateActiveInteraction(Update);
+		F.Base->AddWorldOffset(FVector(0, 0, 3));
+		auto Point = [&](float Value) {
+			const FVector Local =
+			    Kind == 0 ? FVector(Value, 0, 0)
+			              : FQuat(FVector::RightVector, FMath::DegreesToRadians(Value)).RotateVector(FVector(2, 0, 0));
+			return F.Part->GetComponentLocation() + F.Base->GetComponentTransform().TransformVector(Local);
+		};
+		Update.PickRayDir = (Point(Kind == 0 ? 4.f : 10.f) - Update.ViewLocation).GetSafeNormal();
+		F.Session->UpdateActiveInteraction(Update);
+		TestTrue(TEXT("Zero mouse motion rebases projection without driving the control"),
+		         F.Part->GetRelativeTransform().Equals(Baseline, .001f));
+		Update.bHasScreenSample = false;
+		Update.PickRayDir = (Point(Kind == 0 ? 5.f : 20.f) - Update.ViewLocation).GetSafeNormal();
+		F.Session->UpdateActiveInteraction(Update);
+		TestFalse(TEXT("Ray-only protocol still drives without a fabricated ScreenDelta"),
+		          F.Part->GetRelativeTransform().Equals(Baseline, .001f));
+		F.Player->HandlePrimaryActionCanceled();
+		TestTrue(TEXT("Cancel restores either input source"), F.Part->GetRelativeTransform().Equals(Baseline, .001f));
 	}
 	return true;
 }

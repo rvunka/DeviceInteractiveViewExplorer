@@ -29,6 +29,8 @@ def main():
         if parts[0] in {"Host", "Excluded"}:
             if item.suffix not in {".h", ".cpp", ".cs", ".ini", ".json", ".uproject", ".uplugin", ".uasset"}:
                 continue
+        elif parts[0] in {"LegacyBackup", "LegacyBackupUE58"} and item.suffix == ".uasset":
+            pass  # Owner assets require exact backup bytes until manual acceptance.
         elif item.suffix not in {".json", ".png", ".log", ".txt", ".zip"}:
             continue
         selected.append(item)

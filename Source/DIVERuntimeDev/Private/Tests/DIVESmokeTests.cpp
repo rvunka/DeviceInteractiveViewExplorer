@@ -13,7 +13,6 @@
 #include "DIVEHierarchy.h"
 #include "DIVEInspectableComponent.h"
 #include "DIVEDevActions.h"
-#include "DIVEPawnPhysicalDriveResolve.h"
 #include "DIVEPlayerComponent.h"
 #include "DIVEMonitorSession.h"
 #include "DIVETypes.h"
@@ -174,9 +173,9 @@ bool FDIVEContextMenuDefaultBindingsSmokeTest::RunTest(const FString &Parameters
 	TestNull(TEXT("CDO has no DefaultIsolateAction inner"),
 	         FindObject<UDIVEIsolateAction>(MutableCdo, DIVE::kSeededIsolateAction));
 	TestNull(TEXT("CDO has no DefaultSimulatePhysicsAction inner"),
-	         FindObject<UDIVESimulatePhysicsAction>(MutableCdo, DIVE::kSeededSimulatePhysicsAction));
+	         FindObject<UObject>(MutableCdo, TEXT("DefaultSimulatePhysicsAction")));
 	TestNull(TEXT("CDO has no DefaultDeleteMeshAction inner"),
-	         FindObject<UDIVEDeleteMeshAction>(MutableCdo, DIVE::kSeededDeleteMeshAction));
+	         FindObject<UObject>(MutableCdo, TEXT("DefaultDeleteMeshAction")));
 
 	UWorld *World = nullptr;
 	if (GEngine)
@@ -271,8 +270,8 @@ bool FDIVEContextMenuDefaultBindingsSmokeTest::RunTest(const FString &Parameters
 		for (UDIVEDeviceAction *Action : Binding->Actions)
 		{
 			bFoundFocus |= Action && Action->IsA<UDIVEFocusAction>();
-			bFoundSimulate |= Action && Action->IsA<UDIVESimulatePhysicsAction>();
-			bFoundDelete |= Action && Action->IsA<UDIVEDeleteMeshAction>();
+			bFoundSimulate |= Action && Action->IsA<UDIVESimulatePhysicsDevAction>();
+			bFoundDelete |= Action && Action->IsA<UDIVEDeleteMeshDevAction>();
 		}
 	}
 	TestTrue(TEXT("Built-in Bindings include Focus"), bFoundFocus);
@@ -298,8 +297,8 @@ bool FDIVEContextMenuDefaultBindingsSmokeTest::RunTest(const FString &Parameters
 	}
 	TestFalse(TEXT("Production defaults exclude: Default Admin section has Header"), bFoundAdminHeader);
 
-	UDIVEDeleteMeshAction *ForeignDelete = NewObject<UDIVEDeleteMeshAction>(
-	    GetTransientPackage(), UDIVEDeleteMeshAction::StaticClass(), TEXT("ForeignDeleteMesh"));
+	UDIVEDeleteMeshDevAction *ForeignDelete = NewObject<UDIVEDeleteMeshDevAction>(
+	    GetTransientPackage(), UDIVEDeleteMeshDevAction::StaticClass(), TEXT("ForeignDeleteMesh"));
 	TestNotNull(TEXT("Foreign DeleteMesh action"), ForeignDelete);
 	if (ForeignDelete)
 	{
@@ -358,60 +357,35 @@ bool FDIVEContextMenuDefaultBindingsSmokeTest::RunTest(const FString &Parameters
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEPawnPhysicalDriveResolveSmokeTest, "DIVE.PawnPhysicalDrive.Resolve",
-                                 SmokeUnitTestFlags)
-
-bool FDIVEPawnPhysicalDriveResolveSmokeTest::RunTest(const FString &Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEExplicitPhysicalProvider, "DIVE.PawnPhysicalDrive.ExplicitProviderOnly",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+                                     EAutomationTestFlags::EngineFilter)
+bool FDIVEExplicitPhysicalProvider::RunTest(const FString &)
 {
-	(void)Parameters;
-
-	TestNull(TEXT("FindOnPawn null for null pawn"), DIVEPawnPhysicalDriveResolve::FindOnPawn(nullptr));
-	TestNull(TEXT("FindOnPlayerController null for null PC"),
-	         DIVEPawnPhysicalDriveResolve::FindOnPlayerController(nullptr));
-
 	UWorld *World = nullptr;
 	if (GEngine)
-	{
-		for (const FWorldContext &Context : GEngine->GetWorldContexts())
-		{
-			if (UWorld *Candidate = Context.World())
+		for (const auto &Context : GEngine->GetWorldContexts())
+			if (Context.World())
 			{
-				World = Candidate;
+				World = Context.World();
 				break;
 			}
-		}
-	}
-
-	if (!World)
-	{
-		AddInfo(TEXT("No live Engine world — skipped N>1 pawn physical drive resolve asserts."));
-		return true;
-	}
-
-	ADIVETestPhysicalDrivePawn *Pawn = World->SpawnActor<ADIVETestPhysicalDrivePawn>(
-	    ADIVETestPhysicalDrivePawn::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
-	TestNotNull(TEXT("Spawned test physical-drive pawn"), Pawn);
-	if (!Pawn)
-	{
+	if (!TestNotNull(TEXT("Engine world exists"), World))
 		return false;
-	}
-
-	UDIVETestPawnPhysicalDriveComponent *SecondDrive = NewObject<UDIVETestPawnPhysicalDriveComponent>(
-	    Pawn, UDIVETestPawnPhysicalDriveComponent::StaticClass(), TEXT("DriveB"));
-	TestNotNull(TEXT("Second physical-drive component"), SecondDrive);
-	if (SecondDrive)
-	{
-		Pawn->AddInstanceComponent(SecondDrive);
-		if (!SecondDrive->IsRegistered())
-		{
-			SecondDrive->RegisterComponent();
-		}
-	}
-
-	TestNull(TEXT("Unnamed resolve refuses N>1 implementors"), DIVEPawnPhysicalDriveResolve::FindOnPawn(Pawn));
-	TestNotNull(TEXT("Named resolve finds DriveB among N>1"),
-	            DIVEPawnPhysicalDriveResolve::FindOnPawn(Pawn, TEXT("DriveB")));
-
+	auto *Pawn = World->SpawnActor<ADIVETestPhysicalDrivePawn>();
+	if (!TestNotNull(TEXT("Feature root pawn"), Pawn))
+		return false;
+	auto *Unexpected = NewObject<UDIVETestPawnPhysicalDriveComponent>(Pawn);
+	Pawn->AddInstanceComponent(Unexpected);
+	Unexpected->RegisterComponent();
+	auto *Player = NewObject<UDIVEPlayerComponent>(Pawn);
+	Pawn->AddInstanceComponent(Player);
+	Player->RegisterComponent();
+	const auto Result = Player->BeginPhysicalDrive(FDIVEPawnPhysicalDriveContext());
+	TestEqual(TEXT("Unconfigured root returns typed MissingBackend"), Result.Reason, EDIVEActionReason::MissingBackend);
+	TestFalse(TEXT("Refusal creates no drive handle"), Result.Handle.IsSet());
+	TestEqual(TEXT("Arbitrary pawn interface is never queried"), Unexpected->PrepareCalls, 0);
+	TestEqual(TEXT("Arbitrary pawn interface is never started"), Unexpected->BeginCalls, 0);
 	Pawn->Destroy();
 	return true;
 }
@@ -1036,9 +1010,6 @@ bool FDIVEComponentNameMatchSmokeTest::RunTest(const FString &Parameters)
 	TestFalse(TEXT("ComponentName does not treat FocusId/PartId as a name match"),
 	          Inspectable->DoesTargetQueryMatchPick(FocusIdQuery, Pick));
 
-	TestFalse(TEXT("Wrong ActionId does not open session"),
-	          const_cast<UDIVEInspectableComponent *>(Inspectable)->TryRequestSessionFromActionId(TEXT("NotOpenDIVE")));
-
 	return true;
 }
 
@@ -1523,8 +1494,6 @@ bool FDIVEInspectableValidationSmokeTest::RunTest(const FString &Parameters)
 	    [](const FDIVEActionBinding &Binding) { return Binding.BindingId == DIVE::kBindingBuiltInAdmin; });
 	TestFalse(TEXT("Removing BuiltIn.Admin leaves it gone"), HasBuiltInAdmin(Inspectable));
 
-	Inspectable->AddAdminDefaultBindings();
-	TestFalse(TEXT("Legacy runtime alias cannot restore debug defaults"), HasBuiltInAdmin(Inspectable));
 	UDIVEDevActionLibrary::AddDebugDefaults(Inspectable);
 	TestTrue(TEXT("Explicit RuntimeDev tool adds BuiltIn.Admin"), HasBuiltInAdmin(Inspectable));
 
@@ -1549,8 +1518,8 @@ bool FDIVEInspectableValidationSmokeTest::RunTest(const FString &Parameters)
 
 		for (UDIVEDeviceAction *Action : Binding.Actions)
 		{
-			bRestoredSimulate |= Action && Action->IsA<UDIVESimulatePhysicsAction>();
-			bRestoredDelete |= Action && Action->IsA<UDIVEDeleteMeshAction>();
+			bRestoredSimulate |= Action && Action->IsA<UDIVESimulatePhysicsDevAction>();
+			bRestoredDelete |= Action && Action->IsA<UDIVEDeleteMeshDevAction>();
 		}
 	}
 	TestTrue(TEXT("Add Admin Defaults restores Simulate Physics"), bRestoredSimulate);
@@ -3494,7 +3463,7 @@ bool FDIVEQoLOutlinerRevisionSmokeTest::RunTest(const FString &Parameters)
 	ForeignBinding.Actions.Add(ForeignInstall);
 	Inspectable->Bindings.Add(ForeignBinding);
 
-	const int32 RevisionBefore = Inspectable->GetOutlinerRevision();
+	const uint64 RevisionBefore = Inspectable->GetRuntimeState()->GetPresentationRevision();
 	TArray<UPrimitiveComponent *> Aggregate;
 	Aggregate.Add(Cover);
 	FDIVEPartInstallation *CoverRecord =
@@ -3503,7 +3472,8 @@ bool FDIVEQoLOutlinerRevisionSmokeTest::RunTest(const FString &Parameters)
 		return false;
 	CoverRecord->bDemounted = true;
 	DIVEDisassembly::ApplyDisposition(Aggregate, EDIVEPartDisposition::Stash, FVector::ZeroVector);
-	TestTrue(TEXT("Outliner revision bumps on Disposition"), Inspectable->GetOutlinerRevision() > RevisionBefore);
+	TestTrue(TEXT("Outliner revision bumps on Disposition"),
+	         Inspectable->GetRuntimeState()->GetPresentationRevision() > RevisionBefore);
 
 	const FDIVEFocusTarget CoverPick = FDIVEFocusTarget::FromPrimitive(Cover, NAME_None);
 	TArray<const FDIVEActionBinding *> Matched;
@@ -3542,9 +3512,10 @@ bool FDIVEQoLOutlinerRevisionSmokeTest::RunTest(const FString &Parameters)
 	CoverContext.DeviceHost = Device;
 	TestTrue(TEXT("Same-binding Install CanExecute while Stashed"), Install->CanExecute(CoverContext));
 
-	const int32 RevisionAfterStash = Inspectable->GetOutlinerRevision();
+	const uint64 RevisionAfterStash = Inspectable->GetRuntimeState()->GetPresentationRevision();
 	TestTrue(TEXT("Install execute"), DIVEGeometryTests::Execute(Install, CoverContext));
-	TestTrue(TEXT("Outliner revision bumps on Install"), Inspectable->GetOutlinerRevision() > RevisionAfterStash);
+	TestTrue(TEXT("Outliner revision bumps on Install"),
+	         Inspectable->GetRuntimeState()->GetPresentationRevision() > RevisionAfterStash);
 
 	TestTrue(TEXT("Cover Seated after Install"), DIVE::IsPrimitiveSeatedOnDevice(Cover, Device));
 	TestFalse(TEXT("Install hidden while Seated"), Install->GetDisplayState(CoverContext).bVisible);

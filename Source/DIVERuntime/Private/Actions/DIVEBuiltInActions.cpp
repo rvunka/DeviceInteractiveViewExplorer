@@ -125,50 +125,6 @@ bool UDIVEIsolateAction::Execute_Implementation(const FDIVEActionContext &Contex
 	return Subsystem->ToggleIsolationForTarget(Context.PickTarget);
 }
 
-UDIVESimulatePhysicsAction::UDIVESimulatePhysicsAction()
-{
-	RequiredCapabilities = int32(EDIVEHostCapability::Mutate) | int32(EDIVEHostCapability::Admin);
-	DisplayName = NSLOCTEXT("DIVE", "ContextMenuSimulatePhysics", "Simulate Physics");
-}
-
-bool UDIVESimulatePhysicsAction::CanExecute_Implementation(const FDIVEActionContext &) const
-{
-	return false;
-}
-FDIVEActionDisplayState UDIVESimulatePhysicsAction::GetDisplayState_Implementation(const FDIVEActionContext &) const
-{
-	FDIVEActionDisplayState State;
-	State.bVisible = false;
-	State.bEnabled = false;
-	return State;
-}
-bool UDIVESimulatePhysicsAction::Execute_Implementation(const FDIVEActionContext &)
-{
-	return false;
-}
-
-UDIVEDeleteMeshAction::UDIVEDeleteMeshAction()
-{
-	RequiredCapabilities = int32(EDIVEHostCapability::Mutate) | int32(EDIVEHostCapability::Admin);
-	DisplayName = NSLOCTEXT("DIVE", "ContextMenuDeleteMesh", "Delete Mesh");
-}
-
-bool UDIVEDeleteMeshAction::CanExecute_Implementation(const FDIVEActionContext &) const
-{
-	return false;
-}
-FDIVEActionDisplayState UDIVEDeleteMeshAction::GetDisplayState_Implementation(const FDIVEActionContext &) const
-{
-	FDIVEActionDisplayState State;
-	State.bVisible = false;
-	State.bEnabled = false;
-	return State;
-}
-bool UDIVEDeleteMeshAction::Execute_Implementation(const FDIVEActionContext &)
-{
-	return false;
-}
-
 UDIVENotifyAction::UDIVENotifyAction()
 {
 	DisplayName = NSLOCTEXT("DIVE", "ContextMenuNotify", "Notify");
@@ -658,8 +614,6 @@ float SeedTravelAlongAxis(const FTransform &Rest, const FTransform &Current, con
 	return FVector::DotProduct(Current.GetLocation() - Rest.GetLocation(), AxisInParent);
 }
 
-constexpr float PolarDeadRadiusCm = 1.f;
-
 void ClearPolarGestureState(FVector &FrozenAxisWorld, FVector &AxisOrigin, FVector &PlaneBasisU, FVector &PlaneBasisV,
                             FVector &PreviousPlaneVector, bool &bAwaitingPolarSeed)
 {
@@ -683,7 +637,7 @@ FDIVEInteractionUpdate InGestureFrame(const FDIVEInteractionUpdate &Update, cons
 	FDIVEInteractionUpdate Local = Update;
 	const FTransform Frame = GestureFrame(Target);
 	Local.ViewLocation = Frame.InverseTransformPosition(Update.ViewLocation);
-	Local.PickRayDir = Frame.InverseTransformVectorNoScale(Update.PickRayDir).GetSafeNormal();
+	Local.PickRayDir = Frame.InverseTransformVector(Update.PickRayDir).GetSafeNormal();
 	Local.ViewRotation = (Frame.GetRotation().Inverse() * Update.ViewRotation.Quaternion()).Rotator();
 	return Local;
 }
@@ -705,42 +659,6 @@ void InitializePolarGestureState(const FDIVEActionContext &Context, UPrimitiveCo
 	// when the gesture starts from the context menu (cursor is off the rim).
 	OutPreviousPlaneVector = FVector::ZeroVector;
 	bOutAwaitingPolarSeed = true;
-}
-
-float ResolvePolarDeltaDegrees(const FDIVEInteractionUpdate &Update, const FVector &AxisOrigin,
-                               const FVector &FrozenAxisWorld, const FVector &PlaneBasisU, const FVector &PlaneBasisV,
-                               FVector &InOutPreviousPlaneVector, bool &bInOutAwaitingPolarSeed,
-                               const float DegreesPerPixel)
-{
-	const FDIVEPointerAxisAngleResult Polar =
-	    DIVE::MapPointerToAxisAngle(AxisOrigin, FrozenAxisWorld, PlaneBasisU, PlaneBasisV, Update.ViewLocation,
-	                                Update.PickRayDir, InOutPreviousPlaneVector, PolarDeadRadiusCm);
-
-	const bool bHaveRimHit = Polar.PlaneVector.SizeSquared() >= FMath::Square(PolarDeadRadiusCm);
-
-	if (bInOutAwaitingPolarSeed)
-	{
-		InOutPreviousPlaneVector = bHaveRimHit ? Polar.PlaneVector : FVector::ZeroVector;
-		bInOutAwaitingPolarSeed = false;
-		return 0.f;
-	}
-
-	if (Polar.bApplied)
-	{
-		InOutPreviousPlaneVector = Polar.PlaneVector;
-		return Polar.DeltaDegrees;
-	}
-
-	if (bHaveRimHit && InOutPreviousPlaneVector.IsNearlyZero())
-	{
-		InOutPreviousPlaneVector = Polar.PlaneVector;
-		return 0.f;
-	}
-
-	// Lost a stable rim hit (dead zone, grazing, behind-camera). Drop the latch so the
-	// next valid hit re-seeds instead of applying a jump from the last good angle.
-	InOutPreviousPlaneVector = FVector::ZeroVector;
-	return DIVE::MapScreenDeltaToAxisAngle(Update.ScreenDelta, Update.ViewRotation, FrozenAxisWorld, DegreesPerPixel);
 }
 
 } // namespace
@@ -781,8 +699,45 @@ bool UDIVEPolarDriveAction::BeginInteraction_Implementation(const FDIVEActionCon
 
 	InitializePolarGestureState(Context, Target, Axis, FrozenAxisWorld, AxisOrigin, PlaneBasisU, PlaneBasisV,
 	                            PreviousPlaneVector, bAwaitingPolarSeed);
+	GrabRadius = Context.PickHit.bBlockingHit
+	                 ? FVector::VectorPlaneProject(
+	                       GestureFrame(Target).InverseTransformPosition(Context.PickHit.ImpactPoint) - AxisOrigin,
+	                       FrozenAxisWorld)
+	                 : FVector::ZeroVector;
+	bMappingChosen = false;
+	bUseScreenDrag = false;
+	ScreenDragDirection = FVector2D::ZeroVector;
+	if (Context.bHasViewSample)
+	{
+		FDIVEInteractionUpdate Initial;
+		Initial.ViewLocation = Context.ViewLocation;
+		Initial.ViewRotation = Context.ViewRotation;
+		Initial.PickRayDir = Context.PickRayDir;
+		InitializePointerMapping(Initial, Target);
+	}
+
 	NotifyPolarValue();
 	return true;
+}
+
+void UDIVEPolarDriveAction::InitializePointerMapping(const FDIVEInteractionUpdate &Update, UPrimitiveComponent *Target)
+{
+	const auto Local = InGestureFrame(Update, Target);
+	const FVector Forward = Local.ViewRotation.Vector();
+	const float Conditioning = FMath::Abs(FVector::DotProduct(Local.PickRayDir, FrozenAxisWorld));
+
+	bMappingChosen = true;
+	bUseScreenDrag = Conditioning < 0.25f;
+	FVector Radius = GrabRadius;
+	if (Radius.IsNearlyZero())
+		Radius = FVector::VectorPlaneProject(-Forward, FrozenAxisWorld).GetSafeNormal();
+	const FVector Tangent = GestureFrame(Target).TransformVector(FVector::CrossProduct(FrozenAxisWorld, Radius));
+	ScreenDragDirection =
+	    FVector2D(FVector::DotProduct(Tangent, Update.ViewRotation.RotateVector(FVector::RightVector)),
+	              -FVector::DotProduct(Tangent, Update.ViewRotation.RotateVector(FVector::UpVector)))
+	        .GetSafeNormal();
+	if (ScreenDragDirection.IsNearlyZero())
+		ScreenDragDirection = FVector2D(0.f, -1.f);
 }
 
 void UDIVEPolarDriveAction::UpdateInteraction_Implementation(const FDIVEInteractionUpdate &Update)
@@ -793,9 +748,39 @@ void UDIVEPolarDriveAction::UpdateInteraction_Implementation(const FDIVEInteract
 		return;
 	}
 
-	const float DeltaDeg =
-	    ResolvePolarDeltaDegrees(InGestureFrame(Update, Target), AxisOrigin, FrozenAxisWorld, PlaneBasisU, PlaneBasisV,
-	                             PreviousPlaneVector, bAwaitingPolarSeed, DegreesPerPixel);
+	const auto Local = InGestureFrame(Update, Target);
+	const float Conditioning = FMath::Abs(FVector::DotProduct(Local.PickRayDir, FrozenAxisWorld));
+	// Choose a gesture model once. No per-frame polar/fallback flip at the silhouette.
+	if (!bMappingChosen)
+		InitializePointerMapping(Update, Target);
+	float DeltaDeg = 0.f;
+	if (bUseScreenDrag)
+	{
+		DeltaDeg = FVector2D::DotProduct(Local.ScreenDelta, ScreenDragDirection) * DegreesPerPixel;
+	}
+	else
+	{
+		// A face-on gesture which becomes grazing pauses and rebases; never switches sign/gain.
+		const float Radius = FMath::Max(GrabRadius.Size(), 0.001f);
+		const auto Polar =
+		    Conditioning >= 0.15f
+		        ? DIVE::MapPointerToAxisAngle(AxisOrigin, FrozenAxisWorld, PlaneBasisU, PlaneBasisV, Local.ViewLocation,
+		                                      Local.PickRayDir, PreviousPlaneVector, Radius * 0.05f)
+		        : FDIVEPointerAxisAngleResult();
+		if (bAwaitingPolarSeed || !Polar.bApplied || (Local.bHasScreenSample && Local.ScreenDelta.IsNearlyZero()))
+		{
+			PreviousPlaneVector = Polar.PlaneVector;
+			bAwaitingPolarSeed = false;
+		}
+		else
+		{
+			DeltaDeg = Polar.DeltaDegrees;
+			PreviousPlaneVector = Polar.PlaneVector;
+			if (!Local.ScreenDelta.IsNearlyZero())
+				DeltaDeg = FMath::Clamp(DeltaDeg, -Local.ScreenDelta.Size() * DegreesPerPixel * 4.f,
+				                        Local.ScreenDelta.Size() * DegreesPerPixel * 4.f);
+		}
+	}
 	if (FMath::IsNearlyZero(DeltaDeg))
 	{
 		return;
@@ -1175,44 +1160,6 @@ void InitializeLinearGestureState(const FDIVEActionContext &Context, UPrimitiveC
 	bOutAwaitingLinearSeed = true;
 }
 
-float ResolveLinearDeltaCm(const FDIVEInteractionUpdate &Update, const FVector &AxisOrigin,
-                           const FVector &FrozenAxisWorld, float &InOutPreviousParameterCm,
-                           bool &bInOutHasPreviousParameter, bool &bInOutAwaitingLinearSeed, const float CmPerPixel)
-{
-	const FDIVEPointerAxisTravelResult Travel =
-	    DIVE::MapPointerToAxisTravel(AxisOrigin, FrozenAxisWorld, Update.ViewLocation, Update.PickRayDir,
-	                                 bInOutHasPreviousParameter, InOutPreviousParameterCm);
-
-	if (bInOutAwaitingLinearSeed)
-	{
-		if (Travel.bHasParameter)
-		{
-			InOutPreviousParameterCm = Travel.ParameterCm;
-			bInOutHasPreviousParameter = true;
-		}
-		bInOutAwaitingLinearSeed = false;
-		return 0.f;
-	}
-
-	if (Travel.bApplied)
-	{
-		InOutPreviousParameterCm = Travel.ParameterCm;
-		bInOutHasPreviousParameter = true;
-		return Travel.DeltaCm;
-	}
-
-	if (Travel.bHasParameter && !bInOutHasPreviousParameter)
-	{
-		InOutPreviousParameterCm = Travel.ParameterCm;
-		bInOutHasPreviousParameter = true;
-		return 0.f;
-	}
-
-	// Lost a stable projection (parallel / behind-camera). Drop the latch so the
-	// next valid hit re-seeds instead of applying a jump from the last parameter.
-	bInOutHasPreviousParameter = false;
-	return DIVE::MapScreenDeltaToAxisTravel(Update.ScreenDelta, Update.ViewRotation, FrozenAxisWorld, CmPerPixel);
-}
 } // namespace
 
 bool UDIVELinearDriveAction::BeginInteraction_Implementation(const FDIVEActionContext &Context)
@@ -1240,8 +1187,35 @@ bool UDIVELinearDriveAction::BeginInteraction_Implementation(const FDIVEActionCo
 	ApplyAccumulated();
 	InitializeLinearGestureState(Context, Target, Axis, FrozenAxisWorld, AxisOrigin, PreviousParameterCm,
 	                             bHasPreviousParameter, bAwaitingLinearSeed);
+	bMappingChosen = false;
+	bUseScreenDrag = false;
+	if (Context.bHasViewSample)
+	{
+		FDIVEInteractionUpdate Initial;
+		Initial.ViewLocation = Context.ViewLocation;
+		Initial.ViewRotation = Context.ViewRotation;
+		Initial.PickRayDir = Context.PickRayDir;
+		InitializePointerMapping(Initial, Target);
+	}
+
 	NotifyInteractionValue(MakeInteractionValue());
 	return true;
+}
+
+void UDIVELinearDriveAction::InitializePointerMapping(const FDIVEInteractionUpdate &Update, UPrimitiveComponent *Target)
+{
+	const auto Local = InGestureFrame(Update, Target);
+	const float Conditioning = FVector::CrossProduct(Local.PickRayDir, FrozenAxisWorld).Size();
+
+	bMappingChosen = true;
+	bUseScreenDrag = Conditioning < 0.25f;
+	const auto Right = Update.ViewRotation.RotateVector(FVector::RightVector);
+	const auto Up = Update.ViewRotation.RotateVector(FVector::UpVector);
+	const FVector WorldAxis = GestureFrame(Target).TransformVector(FrozenAxisWorld);
+	ScreenDragDirection =
+	    FVector2D(FVector::DotProduct(WorldAxis, Right), -FVector::DotProduct(WorldAxis, Up)).GetSafeNormal();
+	if (ScreenDragDirection.IsNearlyZero())
+		ScreenDragDirection = FVector2D(1.f, 0.f);
 }
 
 void UDIVELinearDriveAction::UpdateInteraction_Implementation(const FDIVEInteractionUpdate &Update)
@@ -1252,9 +1226,35 @@ void UDIVELinearDriveAction::UpdateInteraction_Implementation(const FDIVEInterac
 		return;
 	}
 
-	const float DeltaCm =
-	    ResolveLinearDeltaCm(InGestureFrame(Update, Target), AxisOrigin, FrozenAxisWorld, PreviousParameterCm,
-	                         bHasPreviousParameter, bAwaitingLinearSeed, CmPerPixel);
+	const auto Local = InGestureFrame(Update, Target);
+	const float Conditioning = FVector::CrossProduct(Local.PickRayDir, FrozenAxisWorld).Size();
+	if (!bMappingChosen)
+		InitializePointerMapping(Update, Target);
+	float DeltaCm = 0.f;
+	if (bUseScreenDrag)
+		DeltaCm = FVector2D::DotProduct(Local.ScreenDelta, ScreenDragDirection) * CmPerPixel;
+	else
+	{
+		const auto Travel =
+		    Conditioning >= 0.15f
+		        ? DIVE::MapPointerToAxisTravel(AxisOrigin, FrozenAxisWorld, Local.ViewLocation, Local.PickRayDir,
+		                                       bHasPreviousParameter, PreviousParameterCm)
+		        : FDIVEPointerAxisTravelResult();
+		if (bAwaitingLinearSeed || !Travel.bApplied || (Local.bHasScreenSample && Local.ScreenDelta.IsNearlyZero()))
+		{
+			bHasPreviousParameter = Travel.bHasParameter;
+			PreviousParameterCm = Travel.ParameterCm;
+			bAwaitingLinearSeed = false;
+		}
+		else
+		{
+			DeltaCm = Travel.DeltaCm;
+			PreviousParameterCm = Travel.ParameterCm;
+			if (!Local.ScreenDelta.IsNearlyZero())
+				DeltaCm = FMath::Clamp(DeltaCm, -Local.ScreenDelta.Size() * CmPerPixel * 4.f,
+				                       Local.ScreenDelta.Size() * CmPerPixel * 4.f);
+		}
+	}
 	if (FMath::IsNearlyZero(DeltaCm))
 	{
 		return;

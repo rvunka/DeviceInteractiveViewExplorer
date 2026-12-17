@@ -100,7 +100,7 @@ FDIVEActionResult UDIVEMonitorSession::RequestInspection(AActor *Host, UDIVEInsp
 	C.Device = Device;
 	C.Params = Params;
 	SessionCommands.Add(C);
-	if (bDrainingSession || bDispatchingPointer)
+	if (bDrainingSession || bDispatchingPointer || bDispatchingAction)
 	{
 		R.Status = EDIVEActionStatus::Queued;
 		R.Reason = EDIVEActionReason::None;
@@ -116,7 +116,7 @@ bool UDIVEMonitorSession::TryBeginSession(AActor *Host, UDIVEInspectableComponen
                                           const FDIVESessionParams &Params)
 {
 	// Legacy bool reports a committed start; callback callers use typed RequestInspection.
-	if (bDrainingSession || bDispatchingPointer)
+	if (bDrainingSession || bDispatchingPointer || bDispatchingAction)
 		return false;
 	return RequestInspection(Host, Device, Params).Status == EDIVEActionStatus::Active;
 }
@@ -132,7 +132,7 @@ void UDIVEMonitorSession::EndSession(EDIVESessionEndReason Reason)
 }
 void UDIVEMonitorSession::DrainSessionCommands()
 {
-	if (bDrainingSession || bDispatchingPointer)
+	if (bDrainingSession || bDispatchingPointer || bDispatchingAction)
 		return;
 	TGuardValue<bool> Guard(bDrainingSession, true);
 	TSet<FString> Seen;
@@ -561,8 +561,8 @@ bool UDIVEMonitorSession::ExecuteContextMenuAction(UDIVEDeviceAction *Action, FN
 		return false;
 	}
 
-	const FDIVEActionContext Context =
-	    Inspectable->MakeActionContext(PickTarget, TargetKey, ScreenPosition, PickHit, BindingId);
+	const FDIVEActionContext Context = Inspectable->MakeHostActionContext(
+	    GetActionHost(Inspectable), PickTarget, TargetKey, ScreenPosition, PickHit, BindingId);
 
 	return ExecuteResolvedAction(Action, Context, true);
 }
@@ -596,6 +596,7 @@ bool UDIVEMonitorSession::ExecuteResolvedAction(UDIVEDeviceAction *Action, const
 		if (bSetIgnoreNextReleaseIfContinuous)
 		{
 			bIgnoreNextPrimaryActionRelease = true;
+			bGestureLatched = true;
 		}
 
 		if (Generation == SessionGeneration && IsSessionActive())
@@ -605,8 +606,13 @@ bool UDIVEMonitorSession::ExecuteResolvedAction(UDIVEDeviceAction *Action, const
 
 	FDIVEActionResult Result;
 	Result.Reason = EDIVEActionReason::InvalidRequest;
-	const bool Accepted = DIVEActionExecution::ExecuteResolvedAction(GetWorld(), Inspectable, ContinuousSlot, Action,
-	                                                                 Context, this, &Result);
+	auto *Executor = Inspectable->GetActionExecutor();
+	{
+		TGuardValue<bool> Dispatch(bDispatchingAction, true);
+		Result = Executor->Submit(Inspectable->PrepareAction(GetActionHost(Inspectable), Action, Context));
+	}
+	DrainSessionCommands();
+	const bool Accepted = Result.IsAccepted();
 	if (Generation == SessionGeneration && IsSessionActive())
 		OnOperationResult.Broadcast(Result);
 	return Accepted;
@@ -664,15 +670,6 @@ bool UDIVEMonitorSession::ToggleIsolationForTarget(const FDIVEFocusTarget &Targe
 	return FDIVESessionIsolationOps::ApplyIsolationForTarget(*this, Target);
 }
 
-bool UDIVEMonitorSession::ToggleMeshPhysicsForTarget(const FDIVEFocusTarget &)
-{
-	return false;
-}
-bool UDIVEMonitorSession::DeleteMeshForTarget(const FDIVEFocusTarget &)
-{
-	return false;
-}
-
 void UDIVEMonitorSession::ClearIsolation()
 {
 	FDIVESessionIsolationOps::ClearIsolation(*this);
@@ -718,51 +715,76 @@ bool UDIVEMonitorSession::TryBeginContinuousAction(UDIVEContinuousDeviceAction *
 		return false;
 	}
 
-	Inspectable->OnActionValueChanged.AddUniqueDynamic(this, &UDIVEMonitorSession::HandleContinuousActionValueChanged);
 	const uint64 Generation = SessionGeneration;
+	auto *Executor = Inspectable->GetActionExecutor();
+	GestureExecutor = Executor;
+	GestureHost = GetActionHost(Inspectable);
 	ActivePhysicalDriveKind = EDIVEActivePhysicalDriveKind::ContinuousAction;
 	ActivePawnPhysicalDrive.Reset();
-
-	if (!DIVEActionExecution::TryBeginContinuousAction(GetWorld(), Inspectable, ContinuousSlot, Action, Context, this,
-	                                                   OutResult))
+	Executor->OnActionEvent.AddUniqueDynamic(this, &UDIVEMonitorSession::HandleGestureEvent);
+	FDIVEActionResult Result;
 	{
-		if (SessionGeneration == Generation &&
-		    ActivePhysicalDriveKind == EDIVEActivePhysicalDriveKind::ContinuousAction)
+		TGuardValue<bool> Dispatch(bDispatchingAction, true);
+		Result = Executor->SubmitWithReceipt(Inspectable->PrepareAction(GestureHost, Action, Context),
+		                                     [&](const FDIVEActionResult &Receipt) {
+			                                     GestureHandle = Receipt.Handle;
+			                                     GestureExecution = Executor->GetExecution(GestureHost, GestureHandle);
+		                                     });
+		if (ActivePhysicalDriveKind == EDIVEActivePhysicalDriveKind::ContinuousAction)
 		{
-			ActivePhysicalDriveKind = EDIVEActivePhysicalDriveKind::None;
+			GestureHandle = Result.Handle;
+			GestureExecution = Executor->GetExecution(GestureHost, GestureHandle);
 		}
-		Inspectable->OnActionValueChanged.RemoveDynamic(this, &UDIVEMonitorSession::HandleContinuousActionValueChanged);
-		NotifyInteractionValueChanged(nullptr, FDIVEActionContext(), FDIVEInteractionValue());
-		return false;
 	}
-
-	if (!ContinuousSlot.Execution.IsValid() && SessionGeneration == Generation)
+	if (OutResult)
+		*OutResult = Result;
+	if (!Result.IsAccepted() || !GestureExecution.IsValid() || GestureExecution->IsTerminal())
 	{
+		Executor->OnActionEvent.RemoveDynamic(this, &UDIVEMonitorSession::HandleGestureEvent);
+		GestureExecutor.Reset();
+		GestureExecution.Reset();
+		GestureHandle = {};
+		GestureHost = {};
 		ActivePhysicalDriveKind = EDIVEActivePhysicalDriveKind::None;
-		Inspectable->OnActionValueChanged.RemoveDynamic(this, &UDIVEMonitorSession::HandleContinuousActionValueChanged);
 	}
-	return SessionGeneration == Generation && IsSessionActive();
+	DrainSessionCommands();
+	return Result.IsAccepted() && Generation == SessionGeneration && IsSessionActive();
 }
-
 void UDIVEMonitorSession::EndSessionGestureIfAction(const UDIVEDeviceAction *Action, const bool bCommit)
 {
-	if (!Action || !ContinuousSlot.ActiveAction.IsValid() ||
-	    ContinuousSlot.ActiveAction->GetDefinitionSource() != Action->GetDefinitionSource())
-	{
-		return;
-	}
-
-	EndSessionGesture(bCommit);
+	const auto *Execution = GestureExecution.Get();
+	const auto *Strategy = Execution ? Execution->GetAction() : nullptr;
+	if (Action && Strategy && Strategy->GetDefinitionSource() == Action->GetDefinitionSource())
+		EndSessionGesture(bCommit);
 }
-
-void UDIVEMonitorSession::HandleContinuousActionValueChanged(UDIVEDeviceAction *Action,
-                                                             const FDIVEActionContext &Context,
-                                                             const FDIVEInteractionValue &Value)
+void UDIVEMonitorSession::HandleGestureEvent(const FDIVEActionEvent &Event)
 {
-	// Inspectable already receives values via DIVEActionExecution's binding.
-	if (ContinuousSlot.ActiveAction.Get() != Action)
+	if (Event.Context.HostOwner.Get() != this ||
+	    ActivePhysicalDriveKind != EDIVEActivePhysicalDriveKind::ContinuousAction)
 		return;
-	OnInteractionValueChanged.Broadcast(Action, Context, Value);
+	auto *Executor = GestureExecutor.Get();
+	if (!Executor)
+		return;
+	if (GestureHandle.IsSet() && GestureHandle.Sequence != Event.Result.Handle.Sequence)
+		return;
+	GestureHandle = Event.Result.Handle;
+	GestureExecution = Executor->GetExecution(GestureHost, GestureHandle);
+	if (Event.Type == EDIVEActionEventType::ValueChanged)
+	{
+		if (auto *Execution = GestureExecution.Get())
+			OnInteractionValueChanged.Broadcast(Execution->GetAction(), Event.Context, Event.Value);
+	}
+	else if (Event.Type == EDIVEActionEventType::GestureEnded || Event.Type == EDIVEActionEventType::Rejected)
+	{
+		ActivePhysicalDriveKind = EDIVEActivePhysicalDriveKind::None;
+		bGestureLatched = false;
+		GestureExecution.Reset();
+		GestureHandle = {};
+		Executor->OnActionEvent.RemoveDynamic(this, &UDIVEMonitorSession::HandleGestureEvent);
+		GestureExecutor.Reset();
+		GestureHost = {};
+		OnInteractionValueChanged.Broadcast(nullptr, FDIVEActionContext(), FDIVEInteractionValue());
+	}
 }
 
 void UDIVEMonitorSession::NotifyInteractionValueChanged(UDIVEDeviceAction *Action, const FDIVEActionContext &Context,

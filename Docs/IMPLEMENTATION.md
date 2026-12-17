@@ -1,5 +1,73 @@
 # Реализация DIVE и приведение к эталону
 
+## Реализация U1–U5 — в работе
+
+Статус18.12.2026: код U1–U4 реализован, итоговые проверки продолжаются.
+Инструменты сохранены в7786115/4c91a98/52daf4d; runtime Source проходит фиксацию отдельным checkpoint перед итоговой матрицей.
+
+- Rotary/Threaded/Linear фиксируют модель жеста по исходному grab context; у ray-only
+  headless без pick — по первому кадру без bHasViewSample. MakeActionContext с bOverrideView и
+  MakeHostActionContext выставляют признак корректного view. У бокового вращения используется экранная
+  касательная точки захвата. Полярная/линейная проекция при вырождении перебазируется
+  без смены gain/sign. Ray переводится в parent frame с scale; неположительный scale
+  всей цепочки отказывается, включая две компенсирующие друг друга зеркальности.
+- FDIVEInteractionUpdate.bHasScreenSample различает measured ScreenDelta=0 и ray-only
+  ввод. Неподвижная мышь не приводит control в движение из-за камеры/родителя;
+  ray-only транспорт сохраняется. После потери screen sample курсор перебазируется.
+- Runtime slot API, disabled Simulate/Delete classes, пустые Admin entry points,
+  implicit-controller RequestSession aliases и int32 Outliner revision wrapper удалены.
+  Monitor/headless используют один typed executor. SubmitWithReceipt даёт handle
+  до hooks; queued strategy остаётся nullptr до Start.
+- Player не реализует backend-интерфейс и не ищет произвольный implementor на Pawn.
+  Monitor Physical Begin/End типизированы, root не затирает successor handle из End callback.
+  IDIVEPawnPhysicalDrive остаётся SPI явно назначенного provider. Debug actions в RuntimeDev
+  наследуют UDIVEDeviceAction напрямую. Активный dev KBM adapter обращается только к root.
+- Единственный оставленный внешний compatibility surface — read-only
+  UDIVESessionSubsystem.IsSessionActive для ACTSRuntimeDev/Utils/ACTSDiveLegacyDevQuery.cpp.
+  Остальные WorldSubsystem методы удалены; Source ACTS/GRIP/MESS не менялся.
+- Host camera context строится только по явному Host/Controller; headless view задаётся
+  явно. Отдельный regression покрывает два local player на одном устройстве.
+- Chrome: bounded owner viewport, режимы/Cancel/Exit, target/action/backend, hold/latch
+  hint, host-fed PrimaryActionHint и direction cue. Menu start перебазирует курсор и
+  возвращает ввод viewport. Feedback ограничен target/session generation и8секундами,
+  очищается новым действием/сменой режима. Outliner имеет empty state/reset и live fonts.
+- Menu keyboard: Up/Down/Tab/Home/End, пропуск disabled, Enter/Escape и точный возврат
+  предыдущего фокуса без перехвата чужого UI/отозванного input lease. Потеря viewport
+  focus своего пользователя/деактивация приложения отменяет незавершённый жест.
+
+**Serialized migration выполнена в обеих копиях.** KDP5.9 обработана через UE5.9;
+исходная KDP — через её UE5.8, без повышения версии ассетов. В каждой очищены14старых
+exports/8disabled Admin entries в7пакетах (3BP/4ExternalActors). Backups всех пакетов
+сверены SHA256 с исходными файлами. KDP5.9 reload Content Audit:9packages/0errors,
+legacy exports0. UE5.8 independent migration reload:0exports/0errors.
+Одноразовый связанный с Runtime migration commandlet убран из production Source;
+воспроизводимый engine-only Editor tool — Tests/Migration (52daf4d).
+Backups: LegacyBackup и LegacyBackupUE58 внутри текущего output, до приёмки владельцем.
+
+Проверки по последовательным source snapshots:
+- UE5.9 Editor/corpus81 PASS на окончательном Source до итоговой матрицы:81success,
+  0warnings/failed/notRun, без ранних startup ошибок. GeometryMatrix:
+  X/Y/Z, radius0.2/1/10, near/far/front/back, scale1/(2,1,1),30/120fps;
+  ControlsMovingParentAndProjectionChanges покрывает все3controls, движущийся parent,
+  смену проекции, Cancel только control без отката внешнего parent. Menu keyboard/Chrome
+  проходят через реальные Slate events. Для Threaded тест явно задаёт тот же gain,
+  штатный default0.35 не приравнивается к Rotary0.25.
+- Новый owner-focus test сначала упал из-за отсутствия второго hardware Slate user
+  в fixture (runtime assert не приписывается). Fixture исправлен штатным first-input
+  registration. Один узкий прогон остановлен до старта tests на readiness wait2FPS;
+  не является PASS. Acceptance host теперь, как KDP runner, отключает SSGI.
+- До последних Source изменений прошла полная optional matrix предыдущего среза:
+  on/off/absent Editor/GameDevelopment/Shipping,4packaged smoke, DLL imports и UI11
+  наDPI1.5/2. Этот результат относится к сохранённым final-source-inputs.json,
+  **не является итоговой приёмкой текущего Source**.
+- KDP5.9 Editor/Audit собраны до удаления runtime stubs; требуется свежий deploy/build.
+
+Остаток: повторить optional/package/DPI/Editor PIE gates на
+окончательном Source; обновить deployment и проверить реальные KDP Pawn PIE/audit/cook.
+Физический VR/Alt-Tab и удобство на моделях владельца — ручная приёмка.
+Outputs: F:/repositories/DIVE-validation/2026-12-17-u1-u5; общий budget20GiB,
+compact1GiB, хранение до31.12.2026, backups — до приёмки с последующим согласованным сроком.
+
 ## Аудит UX и legacy — 17.12.2026
 
 Проверены исходники жестов, monitor input, pick/world widgets, menu/outliner/readout/

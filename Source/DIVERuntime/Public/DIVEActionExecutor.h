@@ -37,11 +37,9 @@ class DIVERUNTIME_API UDIVEActionExecutor : public UObject
 	FDIVEActionResult GetActionResult(const FDIVEActionHostHandle &Host, const FDIVEExecutionHandle &Handle) const;
 	UFUNCTION(BlueprintPure, Category = "DIVE|Execution")
 	UDIVEActionExecution *GetExecution(const FDIVEActionHostHandle &Host, const FDIVEExecutionHandle &Handle) const;
-	bool Begin(UWorld *World, UDIVEInspectableComponent *Device, FDIVEContinuousActionSlot &Slot,
-	           UDIVEDeviceAction *Source, const FDIVEActionContext &Context, UObject *HostOwner = nullptr,
-	           FDIVEActionResult *OutResult = nullptr);
-	void Update(FDIVEContinuousActionSlot &Slot, const FDIVEInteractionUpdate &Update);
-	void End(FDIVEContinuousActionSlot &Slot, bool bCommit);
+	/** Publish the opaque receipt before hooks can call back into the host. No hooks run inside PublishReceipt. */
+	FDIVEActionResult SubmitWithReceipt(const FDIVEPreparedInvocation &Prepared,
+	                                    TFunction<void(const FDIVEActionResult &)> PublishReceipt);
 	void RetireDevice(TFunction<void()> Cleanup);
 	void InvalidateDefinitions(EDIVEActionReason Reason = EDIVEActionReason::TopologyMismatch);
 	bool EvaluateCanExecute(UDIVEDeviceAction *Source, const FDIVEActionContext &Context, UWorld *World,
@@ -65,7 +63,8 @@ class DIVERUNTIME_API UDIVEActionExecutor : public UObject
 	bool IsHostValid(const FDIVEActionHostHandle &Host) const;
 	UDIVEActionExecution *ResolveHandle(const FDIVEActionHostHandle &Host, const FDIVEExecutionHandle &Handle,
 	                                    EDIVEActionReason &Reason) const;
-	FDIVEActionResult SubmitInternal(const FDIVEPreparedInvocation &Prepared, FDIVEContinuousActionSlot *PublishSlot);
+	FDIVEActionResult SubmitInternal(const FDIVEPreparedInvocation &Prepared,
+	                                 TFunction<void(const FDIVEActionResult &)> PublishReceipt = {});
 	void Start(UDIVEActionExecution *Execution);
 	void RefreshDefinitionCache();
 	UDIVEActionDefinition *GetDefinition(UDIVEDeviceAction *Source);

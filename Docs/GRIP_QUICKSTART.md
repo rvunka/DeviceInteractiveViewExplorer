@@ -1,7 +1,8 @@
 # Подключение и проверка DIVEGRIPBridge
 
-Адаптер — внутренний модуль DIVE. GRIP включается проектом явно; исходники GRIP
-этим проходом не менялись. Runtime-проверки реальных Rig/Hand и границы —
+Адаптер — внутренний модуль DIVE. Настройка сверена с исходниками 12.12.2026.
+GRIP включается проектом явно; отдельный плагин DIVEGRIPBridge не устанавливается.
+Runtime-проверки реальных Rig/Hand и границы по версиям UE —
 [IMPLEMENTATION](IMPLEMENTATION.md); контракт — [GRIP_BRIDGE](GRIP_BRIDGE.md).
 
 ## Настройка Pawn
@@ -53,12 +54,18 @@ Manual rotate не меняет FInputMode и восстанавливает т�
 
 ## Приёмка интеграции
 
-Saved host с настоящими Rig/Hand проверяет Acquire denial, feed/preemption, handoff на
-той же Hand, старый End, удержание Part до внешнего Release, simulation/Hand loss,
-manual rotate/capture, proxy ownership и чужой Rig. Fake provider не выдаётся за эти gates.
-На KDP выполнены общие DIVE runtime tests; пользовательский Pawn/карты и их wiring
-не мигрированы этим тестовым host. Полная optional Game matrix, cook/packaged, реальные
-VR и Content compatibility остаются пакетом 5. Точные snapshot/report hashes — IMPLEMENTATION.
+Инструменты и standalone templates находятся в Git DIVE, в
+[Tests/Acceptance](../Tests/Acceptance/README.md). В шаблоне с настоящими Rig/Hand
+проверяются lease denial/feed/preemption, handoff, защита от старого End, удержание
+Part до подтверждённого Release, simulation/Hand loss и чужой Rig. Fake provider
+не заменяет проверки реального backend. Шаблон изолирован от UBT потребляющего
+проекта через Tests/Acceptance/.ubtignore; marker не переносится в созданный Host.
+
+Результаты полных UE5.8-прогонов и ограниченной UE5.9 Editor/runtime/PIE-проверки,
+версии, manifests и остающиеся gates ведутся только в [IMPLEMENTATION](IMPLEMENTATION.md).
+Не считать успешный standalone host подтверждением миграции всех пользовательских
+Pawn/карт, их input wiring, packaged-сборок другой версии UE или физического VR.
+Acceptance fixtures не меняют Content проекта автоматически.
 
 PhysicsActor, игнорирующий Visibility, доступен через object-query fallback только
 при отсутствии блокирующей оболочки перед ним. Диагностика — LogDIVE/LogGRIP и

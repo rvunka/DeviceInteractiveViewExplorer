@@ -19,9 +19,22 @@ class DIVERUNTIME_API UDIVESessionChromeWidget : public UUserWidget
 	void SetStyle(const FDIVESessionChromeStyle &InStyle);
 	void SetInteractionMode(EDIVESessionInteractionMode InMode);
 	void SetFeedback(const FText &Text);
+	void SetPlayerOwner(class UDIVEPlayerComponent *Player);
+	bool IsCursorOverPanel() const;
 
   protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativeTick(const FGeometry &Geometry, float DeltaTime) override;
+	UFUNCTION() void SelectInteract();
+	UFUNCTION() void SelectPhysical();
+	UFUNCTION() void CancelGesture();
+	UFUNCTION() void ExitSession();
+	TWeakObjectPtr<class UDIVEPlayerComponent> PlayerOwner;
+	UPROPERTY(Transient) TObjectPtr<class USizeBox> Bounds;
+	UPROPERTY(Transient) TObjectPtr<class UTextBlock> GestureHint;
+	UPROPERTY(Transient) TObjectPtr<class UTextBlock> SelectionText;
+	UPROPERTY(Transient) TObjectPtr<class UTextBlock> BackendText;
+	UPROPERTY(Transient) TObjectPtr<class UButton> CancelButton;
 
 	void RebuildChrome();
 	void RefreshVerb();
@@ -35,6 +48,7 @@ class DIVERUNTIME_API UDIVESessionChromeWidget : public UUserWidget
 
 	UPROPERTY(Transient)
 	TObjectPtr<class UBorder> ModePanel;
+	UPROPERTY(Transient) TObjectPtr<class UBorder> PanelOutline;
 
 	UPROPERTY(Transient)
 	TObjectPtr<class UTextBlock> ModeLabel;
@@ -46,6 +60,9 @@ class DIVERUNTIME_API UDIVESessionChromeWidget : public UUserWidget
 	TObjectPtr<class UTextBlock> ModeHint;
 	UPROPERTY(Transient) TObjectPtr<class UTextBlock> Feedback;
 	FText CachedFeedback;
+	double FeedbackExpiresAt = 0.0;
+	TWeakObjectPtr<class UPrimitiveComponent> FeedbackFocusTarget;
+	uint64 FeedbackSessionGeneration = 0;
 
 	FDIVESessionChromeStyle CachedStyle;
 	EDIVESessionInteractionMode CachedMode = EDIVESessionInteractionMode::Interact;

@@ -1,8 +1,9 @@
 # Настройка и авторинг DIVE
 
-Руководство по текущему semantic API, обновлено 22.11.2026 после прохода controls,
-per-Player session/presenter и GRIP ownership. Контракт — [ARCHITECTURE](ARCHITECTURE.md),
-точные доказательства и оставшиеся выпускные gates — [IMPLEMENTATION](IMPLEMENTATION.md).
+Руководство по semantic API. Изменения lifecycle/UI и удалённые entry points
+18.12.2026 отражены ниже. Контракт — [ARCHITECTURE](ARCHITECTURE.md), результаты и границы проверок
+UE5.8/UE5.9 — [IMPLEMENTATION](IMPLEMENTATION.md). Наличие инструкции не заменяет
+проверку конкретной сборки и пользовательских assets.
 
 ## Минимальное подключение
 
@@ -12,14 +13,21 @@ per-Player session/presenter и GRIP ownership. Контракт — [ARCHITECTU
 2. На device actor добавить `UDIVEInspectableComponent` и pickable primitives.
 3. На локально управляемом Pawn добавить один `UDIVEPlayerComponent`.
 4. В Blueprint проекта вызвать Inspectable `Request Inspection`, передав явного
-   локального PlayerController и Params. Старые `Request Session`/`With Params`
-   работают только при одном подходящем LocalPlayer. Для ACTS: событие device `OnActionExecuted` →
-   `Try Request Session From Action Id`; принимается только `OpenDIVE`.
+   локального PlayerController и Params. Если InitialFocusId в Params пуст, используется
+   DefaultStartFocusId устройства. Для ACTS: в Blueprint проекта отфильтровать событие
+   device `OnActionExecuted` по своему ActionId (например OpenDIVE), затем вызвать
+   `Request Inspection` с явным Controller. Implicit-controller aliases удалены.
 5. Настроить Enhanced Input проекта по таблице ниже. Для быстрых PIE-проверок можно
    отдельно добавить `UDIVELegacyKbmInputComponent` из RuntimeDev.
+6. Если сессия переключает input mode проекта, подключить AcquireInputLease/
+   ReleaseInputLease на DIVE Player к проектному брокеру ввода, как описано
+   в разделе «LocalPlayer, presenter и input lease». Без брокера DIVE input mode не меняет.
 
 Game module C++ и Build.cs для подключения не меняются. DIVE не создаёт IA/IMC.
 Проект сам переключает контексты и подавляет конкурирующий gameplay-ввод.
+При переносе на другую версию UE пересоберите плагин из Source. Сохраняйте
+`Tests/Acceptance/.ubtignore`: он исключает standalone-шаблон из targets вашего
+проекта, но не переносится внутрь создаваемого acceptance Host.
 
 ## Регистрация и изменение устройства
 
@@ -102,7 +110,8 @@ GetExecution(Host, Handle) даёт record; strategy GetAction у queued зап�
 GetContext/RequestEnd. Самозавершение commit в Begin выполняется после успешного hook;
 cancel сильнее commit. Mutating hooks не являются внешними entry points; вне hooks
 действия направлять через executor. FindActionInstance — authoring prototype,
-GetActiveActionExecution — только legacy slot, а не список typed операций устройства.
+GetActiveActionExecution — текущее исполнение одножестового фасада конкретного host,
+а не список всех typed операций устройства.
 
 Typed события Started/ValueChanged/Ended/InstantCommitted/Rejected дополняют старые K2
 события ниже. Для терминального device-loss внешнему host подходит executor router.
@@ -124,8 +133,8 @@ Event нужного класса. BindingId в Details ограничивает
 Не подписываться на OnExecuted/OnValueChanged authoring action в Catalog или Bindings
 Inspectable: они не являются текущим запуском. Executor компилирует immutable definition
 и создаёт отдельную strategy для каждого execution. FindActionInstance/GetAllActionInstances
-возвращают authoring prototypes. GetActiveActionExecution → GetAction описывает legacy
-slot соответствующего host; для typed операции использовать GetExecution(Host, Handle).
+возвращают authoring prototypes. GetActiveActionExecution → GetAction описывает текущее
+исполнение соответствующего host; произвольную typed операцию получать через GetExecution(Host, Handle).
 У continuous GetInteractionContext даёт снимок контекста.
 После правок authoring settings нужен rebind/invalidation для новой definition. Inspectable `On Action Executed`/`On Action Value Changed`
 подходят для общего логирования. Notify Action — простой fan-out без своей логики
@@ -186,7 +195,7 @@ user/pointer, mode/target/session loss закрывает press. Провери�
 |------------|------------------------------|
 | IA_DIVE_Orbit | Started → HandleOrbitPressed; Completed/Canceled → HandleOrbitReleased; Player сам читает мышь |
 | IA_DIVE_Zoom | Знак оси → HandleZoomIn/Out; при pawn grab меняется hold distance |
-| IA_DIVE_PrimaryAction | Started → HandlePrimaryActionPressed; Completed/Canceled → HandlePrimaryActionReleased |
+| IA_DIVE_PrimaryAction | Started → HandlePrimaryActionPressed; Completed → HandlePrimaryActionReleased; Canceled → HandlePrimaryActionCanceled |
 | IA_DIVE_FocusTarget | Started → HandleFocusUnderCursor |
 | IA_DIVE_ContextMenu | Started → HandleContextMenuRequested |
 | IA_DIVE_SetMode_* | Started → SetInteractionMode |
@@ -196,7 +205,8 @@ user/pointer, mode/target/session loss закрывает press. Провери�
 Альтернативный путь орбиты для оси хоста: передавать Triggered → HandleOrbitDelta,
 самостоятельно ограничивая вызовы своим orbit-жестом, без HandleOrbitPressed/Released.
 При удерживаемом HandleOrbitPressed метод HandleOrbitDelta игнорирует дельту.
-Для удерживаемых команд направлять и Completed, и Canceled на Released; проверить
+Для primary направлять Completed в Released, а Canceled в HandlePrimaryActionCanceled;
+для orbit/manual rotate оба события завершают соответствующий Released. Проверить
 завершение при удалении IMC/потере ввода. Exit разрешён при открытом меню.
 Смена режима отменяет несовместимый live-жест и освобождает pointer.
 
@@ -210,15 +220,25 @@ RMB по actor в Editor → DIVE Scan Device / DIVE Dump Device. Console PIE:
 `DIVE.DumpDevice [NameSubstring]`, `DIVE.DumpAll`; результат — `Saved/DIVE/Dumps/`,
 toast и LogDIVE. Scan и IsDataValid проверяют данные, не заменяют запуск сценария.
 
-Headless-хост собирает pick/context и строки World через Inspectable, вызывает
-ExecuteAction, тикает UpdateActiveInteraction и обязательно EndActiveInteraction.
-При MakeActionContext передать свой view/ray (`bOverrideView=true`). Не вызывать
-RequestSession для standing-VR панели. Готовый VR-хост этим руководством не поставляется;
+Внешний host без камерной сессии собирает pick/context через Inspectable,
+регистрирует owner в GetActionExecutor и использует PrepareAction → Submit,
+UpdateAction/EndAction с выданным Host + Handle. При MakeActionContext передать
+свой view/ray (`bOverrideView=true`); после работы вызвать ReleaseHost. Порядок
+подписки на события — в разделе «Typed host API». Камерную RequestInspection
+для standing-VR панели не вызывать. Готовый VR-хост этим руководством не поставляется;
 его граница — [два глагола](Design_PhysicalControls_OneState_TwoInputs.md).
+В FDIVEInteractionUpdate выставлять bHasScreenSample=true, когда ScreenDelta действительно
+измерен (включая0). Для ray-only host оставить false. Инициализированный view
+контекста помечается bHasViewSample; стандартные context builders делают это сами. Нулевой measured mouse delta
+перебазирует проекцию при движении камеры/родителя; ray-only ввод продолжает работать.
+ExecuteAction/UpdateActiveInteraction/EndActiveInteraction — одножестовый фасад того же
+typed executor для существующих потребителей. Отдельного slot-механизма нет. Новые
+интеграции используют явные Host + Handle и обрабатывают Queued/terminal результаты.
 
 ## Подготовка, права и hooks
 
-Для команд используйте Inspectable.ExecuteAction либо PrepareInvocation → Submit;
+Для новых команд используйте Inspectable.PrepareAction → Executor.Submit
+(нативный вариант — Executor.PrepareInvocation → Submit);
 UpdateAction/EndAction адресуются выданному handle. Prepare не резервирует ресурсы,
 Submit повторно проверяет актуальность. Ограниченные stock controls передают
 фактические AbsoluteMin/AbsoluteMax и Unit с bHasDomainRange=true; старый span-формат
@@ -236,27 +256,31 @@ Execute/BeginInteraction/UpdateInteraction/EndInteraction реализуются
 native/BP overrides, а не вызываются напрямую. В Blueprint допустим Call Parent внутри
 соответствующего override. Старые ручные call nodes и latent/async nodes action Blueprint
 дают compile error: замените вызов публичной командой executor, задержку вынесите в host.
-Сохранённые пользовательские assets требуется перекомпилировать; полный migration/cook
-остаётся пакетом 5, Saved fixtures не мигрируют Content автоматически.
+После изменения action API сохранённые пользовательские Blueprint assets требуется
+перекомпилировать и проверить в своей сборке/cook. Acceptance fixtures проверяют
+свои сценарии и не мигрируют Content проекта автоматически. Проверенный объём
+по каждой версии UE указан в [IMPLEMENTATION](IMPLEMENTATION.md).
 
 Для внешнего physical host ReservePart(Host, PartId) выдаёт ExecutionHandle до grab;
 удерживайте его до Release и завершайте через EndAction. Потеря lease передаётся явно
 EndAction(..., false, EDIVEActionReason::LeaseLost/LeaseDenied). Backend обязан согласовать
-реальный grab с reservation; интеграция этого ownership в GRIP относится к пакету 4.
+реальный grab с reservation. Внутренний DIVEGRIPBridge реализует этот порядок
+через публичный GRIP API; для внешнего host действует тот же pre-grab контракт.
+Подключение — [GRIP_QUICKSTART](GRIP_QUICKSTART.md).
 
 ## LocalPlayer, presenter и input lease
 
 UDIVEMonitorSession получается через ForController/GetLocalPlayerSubsystem. Камера,
 focus/isolation, меню и жесты независимы у разных локальных игроков. Managed
 UDIVEMonitorPresenter создаётся внутри DIVE Player: второй компонент на Pawn не нужен.
-UDIVESessionSubsystem сохранён как stateless World adapter для старых query consumers;
-он не владеет камерой/input и не выбирает игрока при неоднозначности. Старые Blueprint
-WorldSubsystem nodes переводятся на LocalPlayer API при миграции Content в пакете 5.
+UDIVESessionSubsystem оставлен только с read-only IsSessionActive для существующего
+ACTSRuntimeDev consumer. Он не запускает/завершает сессии и не возвращает «текущего» игрока.
+Новые Blueprint используют LocalPlayer API с явным PlayerController.
 
 Для callback-start используйте typed MonitorSession.RequestInspection: Queued означает
 принятый запрос, не завершённый start. Start/End выполняются одной очередью после текущего
-cleanup; повторный причинный цикл подавляется. Legacy TryBeginSession внутри callback
-не запускает вложенную сессию. Команды другого Controller не обслуживают эту session.
+cleanup; повторный причинный цикл подавляется. Синхронный TryBeginSession внутри callback
+возвращает false; для отложенного запуска использовать RequestInspection. Команды другого Controller не обслуживают эту session.
 
 Хост задаёт AcquireInputLease(Token) и ReleaseInputLease(Token) на DIVE Player.
 Acquire возвращает разрешение; Release — сохранённый callback брокера, восстанавливающий
@@ -268,8 +292,9 @@ callback тогда не восстанавливается поверх нов�
 
 World Stash остаётся состоянием устройства. Isolate использует per-Controller hidden
 components, hover — отдельное owner-only представление static mesh; исходные global
-visibility/overlay не изменяются. Пользовательские skeletal/material Content paths
-подлежат отдельной приёмке пакета 5, без утверждения о проверке всех ассетов.
+visibility/overlay не изменяются. Совместимость конкретных skeletal meshes,
+материалов и пользовательских Content assets проверяется отдельно; объём
+испытаний KDP не означает приёмку всех ассетов проекта.
 
 
 ## UI списка и результатов операций
@@ -284,10 +309,23 @@ Escape очищает поиск. Выбор строки сам по себе �
 Размеры дополнительно ограничиваются viewport владельца. Если его высоты не хватает
 даже для заголовка и инструментов, прокручивается вся панель, включая поиск и фильтр;
 сама виртуализация строк сохраняется. `ChromeStyle` принимает
-ModeSwitchHint, InteractHint, PhysicalHint и ExitHint от проекта: передавайте реальные
+ModeSwitchHint, PrimaryActionHint, InteractHint, PhysicalHint и ExitHint от проекта: передавайте реальные
 подписи действующих bindings. Плагин не угадывает клавиши и не создаёт IA/IMC.
 
+Chrome содержит кнопки режимов, отмены текущего жеста и завершения осмотра.
+Панель показывает цель/действие, наличие физического адаптера и способ завершения:
+для удержания — отпускание primary, для запуска из меню — повторный primary.
+Для бокового экранного drag стрелка показывает направление увеличения значения.
+Отмена возвращает исходную позу жеста; закрытие/деактивация приложения и уход
+keyboard focus из viewport отменяют незавершённое управление своего LocalPlayer.
+При запуске continuous из меню курсор перебазируется и ввод возвращается viewport.
+
+Поиск и фильтр имеют кнопку сброса. Фокус текстового поля подавляет world shortcuts.
+Отказ очищается новым действием, сменой режима/цели/поколения сессии либо через8секунд.
+
 Длинное контекстное меню прокручивается; причины disabled доступны отдельным текстом.
+Стрелки/Tab обходят доступные действия; Home/End выбирают края, Enter запускает,
+Escape закрывает и возвращает предшествующий фокус. Disabled строки пропускаются.
 Live refresh сохраняет scroll и фокус той же доступной операции. Если она исчезла
 или отключилась, фокус остаётся у меню. Клик повторно проверяет доступность в Executor.
 `MonitorSession.OnOperationResult` передаёт typed результат menu/primary operation;
@@ -297,4 +335,15 @@ bounds player viewport, включая DPI и выравнивание.
 
 Локальные state changes обновляют затронутые PartId и их Holders closure. При полной
 публикации topology/catalog или потере journal cursor выполняется полная перепроекция.
-`GetOutlinerRevision` — legacy wrapper над PresentationRevision, отдельного счётчика нет.
+Источник ревизии — RuntimeState.GetPresentationRevision и его журнал изменений;
+усекающий int32 wrapper GetOutlinerRevision удалён.
+
+## Обновление со старых штатных Admin actions
+
+До установки версии без runtime Simulate/Delete stubs выполнить миграцию старых
+serialized defaults через собственную версию UE проекта. Отдельный Editor-инструмент
+и backup/reload порядок — [Tests/Migration](../Tests/Migration/README.md).
+Он не входит в production plugin. RuntimeDev debug actions остаются явным opt-in;
+AddAdminDefaultBindings, ToggleMeshPhysicsForTarget и DeleteMeshForTarget удалены.
+В этом проходе исходная KDP очищена на UE5.8, копия KDP5.9 — на UE5.9.
+Результаты, ограничения и размещение резервных копий — [IMPLEMENTATION](IMPLEMENTATION.md).

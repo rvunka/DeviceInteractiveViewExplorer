@@ -3,10 +3,12 @@
 #include "Session/DIVESessionPhysicalDriveOps.h"
 
 #include "DIVEActionExecution.h"
+#include "DIVEActionExecutor.h"
 #include "DIVEDeviceAction.h"
 #include "DIVELog.h"
+#include "DIVEPlayerComponent.h"
+#include "GameFramework/Pawn.h"
 #include "DIVEPawnPhysicalDrive.h"
-#include "DIVEPawnPhysicalDriveResolve.h"
 #include "Components/PrimitiveComponent.h"
 #include "DIVECameraRig.h"
 #include "DIVEInspectableComponent.h"
@@ -18,25 +20,29 @@
 void FDIVESessionPhysicalDriveOps::EndActivePhysicalDrive(UDIVEMonitorSession &Session, const bool bCommit)
 {
 	const auto Kind = Session.ActivePhysicalDriveKind;
-	UObject *PawnDriveObject = Session.ActivePawnPhysicalDrive.GetObject();
+	UDIVEPlayerComponent *PawnDrive = Session.ActivePawnPhysicalDrive.Get();
 	Session.ActivePhysicalDriveKind = UDIVEMonitorSession::EDIVEActivePhysicalDriveKind::None;
 	Session.ActivePawnPhysicalDrive.Reset();
 	switch (Kind)
 	{
 	case UDIVEMonitorSession::EDIVEActivePhysicalDriveKind::PawnDrive:
-		if (PawnDriveObject)
+		if (PawnDrive)
 		{
-			IDIVEPawnPhysicalDrive::Execute_EndPawnPhysicalDrive(PawnDriveObject, bCommit);
+			PawnDrive->EndPhysicalDrive(bCommit);
 		}
 		break;
 	case UDIVEMonitorSession::EDIVEActivePhysicalDriveKind::ContinuousAction: {
-		UDIVEInspectableComponent *Device = Session.ActiveInspectable.Get();
-		DIVEActionExecution::EndContinuousAction(Session.GetWorld(), Session.ActiveInspectable.Get(),
-		                                         Session.ContinuousSlot, bCommit);
-		if (Device)
+		auto *Executor = Session.GestureExecutor.Get();
+		const auto Host = Session.GestureHost;
+		const auto Handle = Session.GestureHandle;
+		Session.GestureExecution.Reset();
+		Session.GestureHandle = {};
+		Session.GestureHost = {};
+		Session.GestureExecutor.Reset();
+		if (Executor)
 		{
-			Device->OnActionValueChanged.RemoveDynamic(&Session,
-			                                           &UDIVEMonitorSession::HandleContinuousActionValueChanged);
+			Executor->OnActionEvent.RemoveDynamic(&Session, &UDIVEMonitorSession::HandleGestureEvent);
+			Executor->EndAction(Host, Handle, bCommit);
 		}
 		break;
 	}
@@ -49,13 +55,14 @@ void FDIVESessionPhysicalDriveOps::ResetPhysicalDriveState(UDIVEMonitorSession &
 {
 	Session.ActivePhysicalDriveKind = UDIVEMonitorSession::EDIVEActivePhysicalDriveKind::None;
 	Session.ActivePawnPhysicalDrive.Reset();
-	// A Begin/Update callback can request EndSession. The executor consumes the queued
-	// termination after that hook returns; resetting here would discard its ownership.
-	if (!Session.ContinuousSlot.IsDispatching() && !Session.ContinuousSlot.IsEnding())
-	{
-		Session.ContinuousSlot.Reset();
-	}
+	Session.GestureExecution.Reset();
+	Session.GestureHandle = {};
+	Session.GestureHost = {};
+	if (auto *Executor = Session.GestureExecutor.Get())
+		Executor->OnActionEvent.RemoveDynamic(&Session, &UDIVEMonitorSession::HandleGestureEvent);
+	Session.GestureExecutor.Reset();
 	Session.bIgnoreNextPrimaryActionRelease = false;
+	Session.bGestureLatched = false;
 }
 
 namespace
@@ -164,17 +171,23 @@ bool FDIVESessionPhysicalDriveOps::TryBeginPawnGrabAtScreenPosition(UDIVEMonitor
 		DriveContext.PickRayDir = DriveContext.ViewRotation.Vector();
 	}
 
-	if (IDIVEPawnPhysicalDrive *PawnDrive = DIVEPawnPhysicalDriveResolve::FindOnPlayerController(PlayerController))
+	// Monitor has one explicit feature root; do not rediscover arbitrary bool implementors.
+	APawn *Pawn = PlayerController->GetPawn();
+	auto *Player = Pawn ? Pawn->FindComponentByClass<UDIVEPlayerComponent>() : nullptr;
+	const uint64 Generation = Session.GetSessionGeneration();
+	if (Player)
 	{
-		if (UObject *PawnDriveObject = Cast<UObject>(PawnDrive))
+		const auto Result = Player->BeginPhysicalDrive(DriveContext);
+		if (Result.Status == EDIVEActionStatus::Active)
 		{
-			if (IDIVEPawnPhysicalDrive::Execute_CanBeginPawnPhysicalDrive(PawnDriveObject, DriveContext) &&
-			    IDIVEPawnPhysicalDrive::Execute_BeginPawnPhysicalDrive(PawnDriveObject, DriveContext))
+			if (Session.GetSessionGeneration() != Generation || !Session.IsSessionActive())
 			{
-				Session.ActivePhysicalDriveKind = UDIVEMonitorSession::EDIVEActivePhysicalDriveKind::PawnDrive;
-				Session.ActivePawnPhysicalDrive = PawnDriveObject;
-				return true;
+				Player->EndPhysicalDrive(false);
+				return false;
 			}
+			Session.ActivePhysicalDriveKind = UDIVEMonitorSession::EDIVEActivePhysicalDriveKind::PawnDrive;
+			Session.ActivePawnPhysicalDrive = Player;
+			return true;
 		}
 	}
 
@@ -194,24 +207,22 @@ void FDIVESessionPhysicalDriveOps::UpdateActiveInteraction(UDIVEMonitorSession &
 	switch (Session.ActivePhysicalDriveKind)
 	{
 	case UDIVEMonitorSession::EDIVEActivePhysicalDriveKind::PawnDrive:
-		if (!Session.ActivePawnPhysicalDrive.GetObject())
+		if (!Session.ActivePawnPhysicalDrive.Get())
 		{
 			EndSessionGesture(Session, false);
 		}
 		break;
 	case UDIVEMonitorSession::EDIVEActivePhysicalDriveKind::ContinuousAction:
-		if (UDIVEContinuousDeviceAction *Continuous = Session.ContinuousSlot.ActiveAction.Get())
+		if (auto *Executor = Session.GestureExecutor.Get())
 		{
-			DIVEActionExecution::UpdateContinuousAction(Session.GetWorld(), Session.ContinuousSlot, Update);
-			if (!Continuous->IsInteractionActive())
 			{
-				EndSessionGesture(Session, true);
+				TGuardValue<bool> Dispatch(Session.bDispatchingAction, true);
+				Executor->UpdateAction(Session.GestureHost, Session.GestureHandle, Update);
 			}
+			Session.DrainSessionCommands();
 		}
 		else
-		{
 			EndSessionGesture(Session, false);
-		}
 		break;
 	default:
 		EndSessionGesture(Session, false);
@@ -240,9 +251,9 @@ void FDIVESessionPhysicalDriveOps::HandleActivePawnPhysicalManualRotatePressed(U
 		return;
 	}
 
-	if (UObject *PawnDriveObject = Session.ActivePawnPhysicalDrive.GetObject())
+	if (auto *PawnDrive = Session.ActivePawnPhysicalDrive.Get())
 	{
-		IDIVEPawnPhysicalDrive::Execute_HandlePawnPhysicalManualRotatePressed(PawnDriveObject);
+		PawnDrive->SetPhysicalManualRotate(true);
 	}
 }
 
@@ -254,8 +265,8 @@ void FDIVESessionPhysicalDriveOps::HandleActivePawnPhysicalManualRotateReleased(
 		return;
 	}
 
-	if (UObject *PawnDriveObject = Session.ActivePawnPhysicalDrive.GetObject())
+	if (auto *PawnDrive = Session.ActivePawnPhysicalDrive.Get())
 	{
-		IDIVEPawnPhysicalDrive::Execute_HandlePawnPhysicalManualRotateReleased(PawnDriveObject);
+		PawnDrive->SetPhysicalManualRotate(false);
 	}
 }

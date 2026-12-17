@@ -338,6 +338,20 @@ void UDIVEOutlinerWidget::NativeOnInitialized()
 	FilterButton->SetContent(FilterLabel);
 	FilterButton->OnClicked.AddDynamic(this, &UDIVEOutlinerWidget::CycleFilter);
 	Content->AddChildToVerticalBox(FilterButton);
+	EmptyLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("EmptyFilterResult"));
+	EmptyLabel->SetText(NSLOCTEXT("DIVE", "NoFilterMatches", "Ничего не найдено. Очистите поиск или смените фильтр."));
+	EmptyLabel->SetAutoWrapText(true);
+	EmptyLabel->SetVisibility(ESlateVisibility::Collapsed);
+	Content->AddChildToVerticalBox(EmptyLabel);
+	ResetFilterButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("ResetFilter"));
+	auto *ResetLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ResetFilterLabel"));
+	ResetLabel->SetText(NSLOCTEXT("DIVE", "ResetFilter", "Сбросить поиск и фильтр"));
+	ResetLabel->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), CachedStyle.FontSize));
+	ResetFilterButton->SetContent(ResetLabel);
+	ResetFilterButton->OnClicked.AddDynamic(this, &UDIVEOutlinerWidget::ResetFilter);
+	ResetFilterButton->SetVisibility(ESlateVisibility::Collapsed);
+	Content->AddChildToVerticalBox(ResetFilterButton);
+
 	ListSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("OutlinerListSize"));
 	ListSize->SetWidthOverride(kOutlinerWidth);
 	ListSize->SetMaxDesiredHeight(kOutlinerMaxHeight);
@@ -541,6 +555,12 @@ void UDIVEOutlinerWidget::RebuildList()
 		RowList->SetListItems(Items);
 		RowList->SetScrollOffset(Offset);
 	}
+	if (EmptyLabel)
+		EmptyLabel->SetVisibility(Items.IsEmpty() && !CachedRows.IsEmpty() ? ESlateVisibility::HitTestInvisible
+		                                                                   : ESlateVisibility::Collapsed);
+	if (ResetFilterButton)
+		ResetFilterButton->SetVisibility(!Search.IsEmpty() || StatusFilter != 0 ? ESlateVisibility::Visible
+		                                                                        : ESlateVisibility::Collapsed);
 	SetVisibility(CachedRows.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 	RefreshVisibleRows();
 	ApplyCollapsed();
@@ -583,6 +603,14 @@ void UDIVEOutlinerWidget::HandleSearchChanged(const FText &Text)
 	Search = Text.ToString();
 	RebuildList();
 }
+void UDIVEOutlinerWidget::ResetFilter()
+{
+	Search.Reset();
+	StatusFilter = 0;
+	SearchBox->SetText(FText::GetEmpty());
+	FilterLabel->SetText(NSLOCTEXT("DIVE", "FilterAll", "Все детали"));
+	RebuildList();
+}
 void UDIVEOutlinerWidget::CycleFilter()
 {
 	StatusFilter = (StatusFilter + 1) % 4;
@@ -595,6 +623,19 @@ void UDIVEOutlinerWidget::CycleFilter()
 void UDIVEOutlinerWidget::SetStyle(const FDIVEOutlinerStyle &Style)
 {
 	CachedStyle = Style;
+	const auto Font = FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), CachedStyle.FontSize);
+	if (auto *Label = Cast<UTextBlock>(GetWidgetFromName(TEXT("ResetFilterLabel"))))
+		Label->SetFont(Font);
+	if (SearchBox)
+	{
+		auto StyleCopy = SearchBox->GetWidgetStyle();
+		StyleCopy.SetFont(Font);
+		SearchBox->SetWidgetStyle(StyleCopy);
+	}
+	if (FilterLabel)
+		FilterLabel->SetFont(Font);
+	if (EmptyLabel)
+		EmptyLabel->SetFont(Font);
 	RefreshVisibleRows();
 }
 void UDIVEOutlinerWidget::NativeTick(const FGeometry &Geometry, float DeltaTime)
