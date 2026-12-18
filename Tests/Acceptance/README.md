@@ -39,8 +39,9 @@ RenderOffscreen может быть чёрным. Композиция не яв
 report без Failed/NotRun и свежий smoke JSON с passed=true. Timestamped logs,
 receipts и inputs manifests связывают команды с конкретным содержимым копии.
 Отдельные smoke JSON сохраняются до следующего запуска; latest файлы — указатели.
-`editor-test --prefix DIVE.Authoring.` запускает отдельный EditorContext набор
-без -game (SharedPipeline/PIEStartup). Runtime `test` сохраняет -game.
+`editor-test --prefix DIVE.Authoring.SharedPipeline+DIVE.Authoring.PIEStartup` запускает отдельный EditorContext набор
+без -game (SharedPipeline/PIEStartup). ProjectPIESession требует проектный DefaultPawn
+с DIVE root и не входит в standalone host gate. Runtime `test` сохраняет -game.
 Editor tests требуют certificate успешной сборки с совпадающими native inputs и DLL;
 packaged smoke — certificate соответствующих variant, host inputs и package products.
 Изменённый Source или DLL требует новой сборки. Prepare не переиспользует уже
