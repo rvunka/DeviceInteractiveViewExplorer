@@ -16,7 +16,6 @@
 #include "Session/DIVESessionPhysicalDriveOps.h"
 #include "Session/DIVESessionPickOps.h"
 #include "Session/DIVESessionWidgetPointerOps.h"
-#include "Utils/DIVEPlayerQuery.h"
 
 void UDIVEMonitorSession::Initialize(FSubsystemCollectionBase &Collection)
 {

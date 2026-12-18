@@ -93,7 +93,7 @@ class DIVERUNTIME_API UDIVEContextMenuWidget : public UUserWidget
 	UPROPERTY(Transient)
 	TArray<FDIVEContextMenuEntry> CachedEntries;
 
-	FDIVEContextMenuStyle CachedStyle;
+	UPROPERTY(Transient) FDIVEContextMenuStyle CachedStyle;
 	/** Viewport pixels from GetMousePosition / pick; converted to slate only when applying the slot. */
 	FVector2D CachedScreenPosition = FVector2D::ZeroVector;
 	FVector2D LayoutViewport = FVector2D::ZeroVector;

@@ -4,6 +4,8 @@
 #include "Framework/Application/SlateUser.h"
 #include "Layout/WidgetPath.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/GarbageCollection.h"
+#include "Engine/Font.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Actions/DIVEBuiltInActions.h"
 #include "DIVEActionExecutor.h"
@@ -228,6 +230,28 @@ bool FDIVEOutlinerPresentationTest::RunTest(const FString &)
 	TestEqual(TEXT("Clearing search restores the full projection"), List->GetListItems().Num(), Before + 1);
 	TestTrue(TEXT("New part remains registered"),
 	         F.Device->GetRuntimeState()->GetTopology()->FindPart(Added) != nullptr);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEMenuStyleLifetimeTest, "DIVE.UI.MenuStyleFontLifetime",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVEMenuStyleLifetimeTest::RunTest(const FString &)
+{
+	FPresentationFixture F;
+	if (!F.PC)
+		return false;
+	TStrongObjectPtr<UDIVEContextMenuWidget> Menu(CreateWidget<UDIVEContextMenuWidget>(F.PC));
+	Menu->SetEntries({});
+	TWeakObjectPtr<UFont> Font(NewObject<UFont>());
+	FDIVEContextMenuStyle Style;
+	Style.RowFont = Font.Get();
+	Menu->SetStyle(Style);
+	CollectGarbage(RF_NoFlags);
+	TestTrue(TEXT("Empty menu retains its custom font before rows are created"), Font.IsValid());
+	Style.RowFont = nullptr;
+	Menu->SetStyle(Style);
+	CollectGarbage(RF_NoFlags);
+	TestFalse(TEXT("Replacing the style releases the unused custom font"), Font.IsValid());
 	return true;
 }
 

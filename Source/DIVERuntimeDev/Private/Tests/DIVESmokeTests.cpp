@@ -16,7 +16,6 @@
 #include "DIVEPlayerComponent.h"
 #include "DIVEMonitorSession.h"
 #include "DIVETypes.h"
-#include "Utils/DIVEPlayerQuery.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SphereComponent.h"
@@ -2361,7 +2360,7 @@ bool FDIVEPhysicalGrabOnlySmokeTest::RunTest(const FString &Parameters)
 	}
 
 	UDIVEMonitorSession *Subsystem = UDIVEMonitorSession::ForUniqueLocalPlayer(World);
-	APlayerController *PC = DIVEPlayerQuery::FindLocalPlayerController(World);
+	APlayerController *PC = Subsystem ? Subsystem->GetSessionController() : nullptr;
 	if (!Subsystem || !PC)
 	{
 		AddInfo(TEXT("No session subsystem or local PC — skipped Physical routing asserts."));
@@ -2466,7 +2465,7 @@ bool FDIVESessionLifecycleSmokeTest::RunTest(const FString &Parameters)
 		return true;
 	}
 
-	if (!DIVEPlayerQuery::FindLocalPlayerController(World))
+	if (!Subsystem->GetSessionController())
 	{
 		AddInfo(TEXT("No local PlayerController — skipped (Editor smoke without PIE)."));
 		return true;
@@ -3566,7 +3565,7 @@ bool FDIVESessionWidgetPointerNoPrimarySmokeTest::RunTest(const FString &Paramet
 		return true;
 	}
 
-	APlayerController *PlayerController = DIVEPlayerQuery::FindLocalPlayerController(World);
+	APlayerController *PlayerController = Subsystem->GetSessionController();
 	if (!PlayerController)
 	{
 		AddInfo(TEXT("No local PlayerController — skipped (Editor smoke without PIE)."));
