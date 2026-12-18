@@ -974,6 +974,42 @@ bool FDIVEInstallRollbackTest::RunTest(const FString &)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVERootDriveOwnershipTest, "DIVE.Session.RootDriveOwnership",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FDIVERootDriveOwnershipTest::RunTest(const FString &)
+{
+	FClaimsFixture F;
+	if (!F.World)
+		return false;
+	TStrongObjectPtr<UDIVEPlayerComponent> Player(NewObject<UDIVEPlayerComponent>());
+	auto *First = NewObject<UDIVETestDriveProvider>(Player.Get());
+	auto *Second = NewObject<UDIVETestDriveProvider>(Player.Get());
+	Player->PhysicalDriveProvider = First;
+	FDIVEPawnPhysicalDriveContext Context;
+	Context.HitComponent = F.Part(TEXT("RootDriveTarget"));
+	First->DuringCanBegin = [&] {
+		TestEqual(TEXT("Root rejects recursive Begin"), Player->BeginPhysicalDrive(Context).Reason,
+		          EDIVEActionReason::ReentrantCommand);
+	};
+	const auto Began = Player->BeginPhysicalDrive(Context);
+	First->DuringCanBegin = nullptr;
+	TestEqual(TEXT("Root starts explicit provider"), Began.Status, EDIVEActionStatus::Active);
+	TestEqual(TEXT("Repeated Begin refuses overlap"), Player->BeginPhysicalDrive(Context).Reason,
+	          EDIVEActionReason::Busy);
+	Player->PhysicalDriveProvider = Second;
+	TestEqual(TEXT("Changing configured provider cannot start overlapping drive"),
+	          Player->BeginPhysicalDrive(Context).Reason, EDIVEActionReason::Busy);
+	const auto Ended = Player->EndPhysicalDrive(false);
+	TestTrue(TEXT("End retains original handle after rejected Begin and provider replacement"),
+	         Ended.Handle.Matches(Began.Handle));
+	TestEqual(TEXT("End reaches original provider"), Ended.Status, EDIVEActionStatus::Cancelled);
+	TestEqual(TEXT("Original provider lease released"), First->PrepareDrive(Context).Reason, EDIVEActionReason::None);
+	TestEqual(TEXT("Replacement can start after release"), Player->BeginPhysicalDrive(Context).Status,
+	          EDIVEActionStatus::Active);
+	Player->EndPhysicalDrive(false);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEDriveCallbackTest, "DIVE.Session.DriveCallbackOwnership",
                                  EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FDIVEDriveCallbackTest::RunTest(const FString &)

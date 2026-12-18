@@ -14,6 +14,7 @@
 #include "DIVEWorldRegistrySubsystem.h"
 #include "Components/PrimitiveComponent.h"
 #include "DIVEPawnPhysicalDrive.h"
+#include "UObject/StrongObjectPtr.h"
 #include "DIVECameraRig.h"
 #include "DIVEDeviceAction.h"
 #include "DIVEMonitorSession.h"
@@ -105,10 +106,7 @@ void UDIVEPlayerComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 	Presenter->HideContextMenu();
 	Presenter->HideValueReadout();
-	if (PhysicalDriveProvider)
-	{
-		PhysicalDriveProvider->ShutdownOnPawn();
-	}
+	ShutdownPhysicalDriveProviders();
 
 	SetComponentTickEnabled(false);
 	bOrbitKeyHeld = false;
@@ -168,7 +166,8 @@ void UDIVEPlayerComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		Subsystem->ClearPickHover();
 	}
 
-	if (PhysicalDriveProvider)
+	TStrongObjectPtr<UDIVEPawnPhysicalDriveProvider> Provider(ActivePhysicalDriveProvider);
+	if (Provider)
 	{
 		if (PhysicalDriveHandle.IsSet())
 		{
@@ -180,11 +179,13 @@ void UDIVEPlayerComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 				if (TryGetCursorScreenPosition(Frame.ScreenPosition))
 					PC->DeprojectScreenPositionToWorld(Frame.ScreenPosition.X, Frame.ScreenPosition.Y,
 					                                   Frame.ViewLocation, Frame.PickRayDir);
-				PhysicalDriveProvider->UpdateDrive(PhysicalDriveHandle, Frame);
+				Provider->UpdateDrive(PhysicalDriveHandle, Frame);
 			}
 		}
-		PhysicalDriveProvider->TickDrive(DeltaTime);
+		Provider->TickDrive(DeltaTime);
 	}
+	if (PhysicalDriveProvider && PhysicalDriveProvider != Provider.Get())
+		PhysicalDriveProvider->TickDrive(DeltaTime);
 
 	if (Presenter->ValueReadoutWidget)
 	{
@@ -331,8 +332,7 @@ void UDIVEPlayerComponent::HandleLostLocalControl()
 			Subsystem->EndSession(EDIVESessionEndReason::Forced);
 		}
 	}
-	if (PhysicalDriveProvider)
-		PhysicalDriveProvider->ShutdownOnPawn();
+	ShutdownPhysicalDriveProviders();
 	UnbindSessionDelegates();
 }
 
@@ -1192,12 +1192,34 @@ void UDIVEPlayerComponent::HandleInteractionValueChanged(UDIVEDeviceAction *Acti
 	}
 }
 
+void UDIVEPlayerComponent::ShutdownPhysicalDriveProviders()
+{
+	TGuardValue<bool> ShuttingDown(bBeginningPhysicalDrive, true);
+	TStrongObjectPtr<UDIVEPawnPhysicalDriveProvider> Provider(ActivePhysicalDriveProvider);
+	EndPhysicalDrive(false);
+	if (Provider)
+		Provider->ShutdownOnPawn();
+	if (PhysicalDriveProvider && PhysicalDriveProvider != Provider.Get())
+		PhysicalDriveProvider->ShutdownOnPawn();
+}
+
 FDIVEDriveResult UDIVEPlayerComponent::BeginPhysicalDrive(const FDIVEPawnPhysicalDriveContext &Context)
 {
 	FDIVEDriveResult Result;
-	if (PhysicalDriveProvider)
-		Result = PhysicalDriveProvider->BeginDrive(Context);
-	PhysicalDriveHandle = Result.Handle;
+	if (bBeginningPhysicalDrive || PhysicalDriveHandle.IsSet())
+		Result.Reason = bBeginningPhysicalDrive ? EDIVEActionReason::ReentrantCommand : EDIVEActionReason::Busy;
+	else if (PhysicalDriveProvider)
+	{
+		TGuardValue<bool> Beginning(bBeginningPhysicalDrive, true);
+		ActivePhysicalDriveProvider = PhysicalDriveProvider;
+		ActivePhysicalDriveProvider->OnDriveEnded.AddUniqueDynamic(this,
+		                                                           &UDIVEPlayerComponent::HandlePhysicalDriveEnded);
+		Result = ActivePhysicalDriveProvider->BeginDrive(Context);
+		if (Result.Status == EDIVEActionStatus::Active)
+			PhysicalDriveHandle = Result.Handle;
+		else
+			ActivePhysicalDriveProvider = nullptr;
+	}
 	FDIVEActionResult Feedback;
 	Feedback.Status = Result.Status;
 	Feedback.Reason = Result.Reason;
@@ -1209,16 +1231,19 @@ FDIVEDriveResult UDIVEPlayerComponent::EndPhysicalDrive(const bool bCommit)
 {
 	const auto Handle = PhysicalDriveHandle;
 	FDIVEDriveResult Result;
-	if (PhysicalDriveProvider)
-		Result = PhysicalDriveProvider->EndDrive(Handle, bCommit);
+	if (ActivePhysicalDriveProvider)
+		Result = ActivePhysicalDriveProvider->EndDrive(Handle, bCommit);
 	// An End callback may already have installed a successor drive.
 	if (PhysicalDriveHandle.Matches(Handle))
+	{
 		PhysicalDriveHandle = {};
+		ActivePhysicalDriveProvider = nullptr;
+	}
 	return Result;
 }
 void UDIVEPlayerComponent::SetPhysicalManualRotate(const bool bPressed)
 {
-	if (UObject *DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
+	if (UObject *DriveObject = PhysicalDriveInterfaceObject(ActivePhysicalDriveProvider))
 	{
 		if (bPressed)
 			IDIVEPawnPhysicalDrive::Execute_HandlePawnPhysicalManualRotatePressed(DriveObject);
@@ -1228,7 +1253,7 @@ void UDIVEPlayerComponent::SetPhysicalManualRotate(const bool bPressed)
 }
 void UDIVEPlayerComponent::AdjustPhysicalHoldDistance(const float WheelDelta)
 {
-	if (UObject *DriveObject = PhysicalDriveInterfaceObject(PhysicalDriveProvider))
+	if (UObject *DriveObject = PhysicalDriveInterfaceObject(ActivePhysicalDriveProvider))
 		IDIVEPawnPhysicalDrive::Execute_HandlePawnPhysicalGrabHoldDistanceScroll(DriveObject, WheelDelta);
 }
 FGuid UDIVEPlayerComponent::GetInputLeaseToken() const
@@ -1241,6 +1266,7 @@ void UDIVEPlayerComponent::HandlePhysicalDriveEnded(const FDIVEDriveResult &Resu
 	if (!PhysicalDriveHandle.Matches(Result.Handle))
 		return;
 	PhysicalDriveHandle = {};
+	ActivePhysicalDriveProvider = nullptr;
 	if (auto *Session = BoundSession.Get())
 		if (Session->IsPawnPhysicalDriveActive())
 			Session->EndSessionGesture(false);

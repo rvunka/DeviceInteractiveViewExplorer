@@ -248,10 +248,13 @@ class DIVERUNTIME_API UDIVEPlayerComponent : public UActorComponent
 	void RefreshLocalControlState();
 	void HandleGainedLocalControl();
 	void HandleLostLocalControl();
+	void ShutdownPhysicalDriveProviders();
 
 	bool bWasLocallyControlled = false;
 	bool bHasLocalControlSample = false;
 
 	TWeakObjectPtr<class UDIVEMonitorSession> BoundSession;
 	FDIVEDriveHandle PhysicalDriveHandle;
+	UPROPERTY(Transient) TObjectPtr<UDIVEPawnPhysicalDriveProvider> ActivePhysicalDriveProvider;
+	bool bBeginningPhysicalDrive = false;
 };
