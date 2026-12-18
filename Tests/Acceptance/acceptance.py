@@ -175,7 +175,7 @@ def run(output, label, command, additional_inputs=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["prepare", "sync", "sync-fixture", "configure", "build", "test", "package", "smoke", "editor-smoke", "clean"])
+    parser.add_argument("operation", choices=["prepare", "sync", "sync-fixture", "configure", "build", "test", "editor-test", "package", "smoke", "editor-smoke", "clean"])
     parser.add_argument("--engine", type=Path, default=Path("F:/Unreal Engine/UE_5.8"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--variant", choices=["on", "off", "absent"])
@@ -254,11 +254,11 @@ def main():
             raise SystemExit("Native inputs changed during build")
         if not args.game:
             write_json(output / "editor-build.json", {"native_inputs": before, "binaries": editor_binaries(output / "Host")})
-    elif args.operation == "test":
+    elif args.operation in {"test", "editor-test"}:
         require_editor_build(output)
         report_path = output / "Reports" / (time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + args.prefix.replace(".", "-"))
         run(output, "automation", [str(args.engine / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe"), str(project),
-            "/Engine/Maps/Entry", "-game", "-RenderOffscreen", f"-ResX={args.resx}", f"-ResY={args.resy}", "-ForceRes", "-windowed",
+            "/Engine/Maps/Entry", *(["-game"] if args.operation == "test" else []), "-RenderOffscreen", f"-ResX={args.resx}", f"-ResY={args.resy}", "-ForceRes", "-windowed",
             "-unattended", "-nosplash", "-nop4", "-nosound", "-DIVEAcceptanceGenerate", f"-ExecCmds=r.SSGI.Quality 0,Automation RunTests {args.prefix}",
             "-TestExit=Automation Test Queue Empty", f"-ReportExportPath={report_path}",
             f"-abslog={output / 'editor.log'}", f"-DIVEBenchmarkOutput={output / 'workload.json'}", f"-DIVEAcceptanceScreenshot={report_path / 'ui.png'}", f"-DIVEAcceptanceScale={args.dpi}"])

@@ -305,16 +305,15 @@ void UDIVEOutlinerWidget::NativeOnInitialized()
 	}
 
 	SearchBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(), TEXT("PartSearch"));
-	FEditableTextBoxStyle SearchStyle;
-	SearchStyle.SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), CachedStyle.FontSize));
-	SearchStyle.SetPadding(FMargin(6.f, 4.f));
-	SearchStyle.SetBackgroundImageNormal(
+	SearchWidgetStyle.SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), CachedStyle.FontSize));
+	SearchWidgetStyle.SetPadding(FMargin(6.f, 4.f));
+	SearchWidgetStyle.SetBackgroundImageNormal(
 	    SharedUmgStyle::MakeFlatColorBrush(FLinearColor(0.04f, 0.07f, 0.11f), ESlateBrushDrawType::Image));
-	SearchStyle.SetBackgroundImageHovered(
+	SearchWidgetStyle.SetBackgroundImageHovered(
 	    SharedUmgStyle::MakeFlatColorBrush(FLinearColor(0.06f, 0.11f, 0.18f), ESlateBrushDrawType::Image));
-	SearchStyle.SetBackgroundImageFocused(
+	SearchWidgetStyle.SetBackgroundImageFocused(
 	    SharedUmgStyle::MakeFlatColorBrush(FLinearColor(0.08f, 0.16f, 0.25f), ESlateBrushDrawType::Image));
-	SearchBox->SetWidgetStyle(SearchStyle);
+	SearchBox->SetWidgetStyle(SearchWidgetStyle);
 	SearchBox->SetForegroundColor(FLinearColor(0.85f, 0.89f, 0.93f));
 	SearchBox->SetHintText(NSLOCTEXT("DIVE", "PartSearchHint", "Найти деталь…"));
 	SearchBox->OnTextChanged.AddDynamic(this, &UDIVEOutlinerWidget::HandleSearchChanged);
@@ -628,9 +627,8 @@ void UDIVEOutlinerWidget::SetStyle(const FDIVEOutlinerStyle &Style)
 		Label->SetFont(Font);
 	if (SearchBox)
 	{
-		auto StyleCopy = SearchBox->GetWidgetStyle();
-		StyleCopy.SetFont(Font);
-		SearchBox->SetWidgetStyle(StyleCopy);
+		SearchWidgetStyle.SetFont(Font);
+		SearchBox->SetWidgetStyle(SearchWidgetStyle);
 	}
 	if (FilterLabel)
 		FilterLabel->SetFont(Font);

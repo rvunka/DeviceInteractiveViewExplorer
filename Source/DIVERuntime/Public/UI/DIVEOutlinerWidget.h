@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Blueprint/UserWidget.h"
+#include "Styling/SlateTypes.h"
 #include "Blueprint/IUserObjectListEntry.h"
 #include "DIVEDisassembly.h"
 #include "DIVETypes.h"
@@ -142,6 +143,8 @@ class DIVERUNTIME_API UDIVEOutlinerWidget : public UUserWidget
 	UPROPERTY(Transient) TObjectPtr<class UButton> ResetFilterButton;
 	UFUNCTION() void ResetFilter();
 	FDIVEOutlinerStyle CachedStyle;
+	// UE 5.8 EditableTextBox retains the address passed to SetWidgetStyle when already built.
+	UPROPERTY(Transient) FEditableTextBoxStyle SearchWidgetStyle;
 	FString Search;
 	int32 StatusFilter = 0;
 	void RefreshVisibleRows(const TSet<FGuid> *Changed = nullptr);

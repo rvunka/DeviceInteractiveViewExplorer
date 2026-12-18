@@ -14,6 +14,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--project-root", type=Path, default=PLUGIN.parent.parent)
     parser.add_argument("--engine", type=Path, default=Path("F:/Unreal Engine/UE_5.8"))
+    parser.add_argument("--prefix", help="Override the runtime/PIE automation prefix for focused reproduction")
     args = parser.parse_args()
     output = args.output.resolve()
     allowed = Path("F:/repositories/DIVE-validation").resolve()
@@ -71,7 +72,7 @@ def main():
                    str(args.engine / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll"),
                    "KDPEditor", "Win64", "Development", f"-Project={project}", "-NoUBA", "-NoHotReloadFromIDE", "-NoUBTMakefiles", "-WaitMutex"]
     elif args.operation in {"test", "pie"}:
-        prefix = "DIVEProject.EditorPIE" if args.operation == "pie" else "DIVE.+DIVEProject.MigratedPlayerWiring"
+        prefix = args.prefix or ("DIVEProject.EditorPIE" if args.operation == "pie" else "DIVE.+DIVEProject.MigratedPlayerWiring")
         report = output / "Reports" / ("KDP-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + args.operation)
         command = common + (["/Engine/Maps/Entry", "-game"] if args.operation == "test" else ["/Engine/Maps/Entry"])
         command += [f"-ExecCmds=r.SSGI.Quality 0,Automation RunTests {prefix}", "-TestExit=Automation Test Queue Empty",

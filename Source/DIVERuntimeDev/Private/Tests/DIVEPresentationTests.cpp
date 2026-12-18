@@ -526,7 +526,16 @@ class FDIVEOverflowClickCommand : public IAutomationLatentCommand
 			return true;
 		}
 		if (Frames == 4)
+		{
+			auto UpdatedStyle = Fixture->Player->OutlinerStyle;
+			UpdatedStyle.FontSize = 17;
+			Fixture->Presenter->OutlinerWidget->SetStyle(UpdatedStyle);
+			auto *Search =
+			    Cast<UEditableTextBox>(Fixture->Presenter->OutlinerWidget->GetWidgetFromName(TEXT("PartSearch")));
+			Test->TestEqual(TEXT("Live search style updates before subsequent Slate paint"),
+			                Search->GetWidgetStyle().TextStyle.Font.Size, 17.f);
 			Scroll->ScrollToEnd();
+		}
 		if (Frames < 12)
 			return false;
 		UButton *Last = nullptr;

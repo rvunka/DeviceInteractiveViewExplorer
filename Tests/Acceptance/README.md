@@ -39,6 +39,8 @@ RenderOffscreen может быть чёрным. Композиция не яв
 report без Failed/NotRun и свежий smoke JSON с passed=true. Timestamped logs,
 receipts и inputs manifests связывают команды с конкретным содержимым копии.
 Отдельные smoke JSON сохраняются до следующего запуска; latest файлы — указатели.
+`editor-test --prefix DIVEAcceptance.Editor.` запускает отдельный EditorContext набор
+без -game (SharedPipeline/PIEStartup). Runtime `test` сохраняет -game.
 Editor tests требуют certificate успешной сборки с совпадающими native inputs и DLL;
 packaged smoke — certificate соответствующих variant, host inputs и package products.
 Изменённый Source или DLL требует новой сборки. Prepare не переиспользует уже
@@ -60,6 +62,9 @@ Filesystem-регрессии инструментов: `python Tests/Acceptance
 `audit` читает и компилирует затронутые assets без сохранения;
 `cook` пишет Map_KDP в `<run>/KDP-Cooked`. Проектный Content не мигрируется.
 KDP inputs дописываются в receipt отдельно от inputs изолированного host.
+`--project-root` выбирает исходную KDP либо KDP5.9; `--engine` должен соответствовать
+версии выбранного проекта. `--prefix` с test/pie даёт точное воспроизведение отдельного
+сценария и не заменяет весь corpus. После изменения Content выполнить build для нового pin.
 
 `python Tests/Acceptance/compact.py --output <run>` сохраняет reports, receipts,
 снимки исходников fixtures/dependencies и проверяет CRC/SHA-256 каждого файла архива.
@@ -70,7 +75,9 @@ KDP inputs дописываются в receipt отдельно от inputs из
 Полная последовательная матрица: `python Tests/Acceptance/matrix.py --output <run>`.
 Она фиксирует Source/Config/Content и отклоняет их изменения между шагами.
 `--resume` продолжает только при совпадении исходного manifest и пропускает
-полностью завершённые конфигурации. UBT и UAT ожидают общий build mutex.
+полностью завершённые конфигурации. Не запускать другие UBT/UAT сборки одновременно,
+включая другую версию UE: общий пользовательский UBT Log.txt может конфликтовать до
+захвата mutex. Nested -ubtargs=-WaitMutex не защищает внешний процесс UBT в UAT.
 Четыре packaged receipts сохраняют SHA-256 исполняемых файлов и результаты smoke
 до перезаписи package следующим вариантом. После матрицы повторяются UI DPI 1.5/2.
 
