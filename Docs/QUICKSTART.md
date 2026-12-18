@@ -153,8 +153,11 @@ Inspectable: они не являются текущим запуском. Execu
    модально до следующего primary, отмены или self-completion. Для PTT предпочтителен
    hold, а не menu-latch.
 
-Rotary/Threaded используют полярный жест, Linear — проекцию на ось; при вырожденном
-ракурсе применяется fallback DegreesPerPixel/CmPerPixel. Control должен быть Movable,
+Rotary/Threaded используют полярный жест, Linear — проекцию на ось. Модель выбирается
+по точке захвата и исходному view и фиксируется на весь жест. Для бокового ракурса
+экранная касательная задаёт направление и DegreesPerPixel/CmPerPixel; смена проекции
+не переключает знак или gain. Вырожденный/неположительный scale всей цепочки родителей
+отклоняется до Begin. Control должен быть Movable,
 кинематическим, с parent и query collision, без simulation/weld/auto-weld. Prepare
 отказывает неподдержанному профилю до Begin; Begin не преобразует physics и не
 останавливает скорости корпуса. Pointer mapping выполняется в parent/socket frame,
@@ -231,7 +234,9 @@ UpdateAction/EndAction с выданным Host + Handle. При MakeActionConte
 его граница — [два глагола](Design_PhysicalControls_OneState_TwoInputs.md).
 В FDIVEInteractionUpdate выставлять bHasScreenSample=true, когда ScreenDelta действительно
 измерен (включая0). Для ray-only host оставить false. Инициализированный view
-контекста помечается bHasViewSample; стандартные context builders делают это сами. Нулевой measured mouse delta
+контекста помечается bHasViewSample: MakeHostActionContext берёт view только у явного
+Host, MakeActionContext выставляет признак при bOverrideView. Вручную собранный
+headless context должен явно задать view и этот признак. Нулевой measured mouse delta
 перебазирует проекцию при движении камеры/родителя; ray-only ввод продолжает работать.
 ExecuteAction/UpdateActiveInteraction/EndActiveInteraction — одножестовый фасад того же
 typed executor для существующих потребителей. Отдельного slot-механизма нет. Новые

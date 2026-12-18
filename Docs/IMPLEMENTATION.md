@@ -1,9 +1,13 @@
 # Реализация DIVE и приведение к эталону
 
-## Реализация U1–U5 — в работе
+## Реализация U1–U5 — автоматическая приёмка завершена
 
-Статус18.12.2026: код U1–U4 реализован, итоговые проверки продолжаются.
-Инструменты сохранены в7786115/4c91a98/52daf4d; runtime Source проходит фиксацию отдельным checkpoint перед итоговой матрицей.
+Проверка18.12.2026: production Source — fe0c681 (включает ownership fix11c724b),
+окончательные tests —11e7dd9, runner —519fcb6. Рабочие Source канонической KDP и
+KDP5.9 совпадают с final-source-inputs.json. Автоматизируемая часть U1–U5 выполнена;
+ручная приёмка удобства на моделях владельца и физического VR открыта.
+
+<a id="реализация-u1u5--в-работе"></a>
 
 - Rotary/Threaded/Linear фиксируют модель жеста по исходному grab context; у ray-only
   headless без pick — по первому кадру без bHasViewSample. MakeActionContext с bOverrideView и
@@ -19,7 +23,9 @@
   Monitor/headless используют один typed executor. SubmitWithReceipt даёт handle
   до hooks; queued strategy остаётся nullptr до Start.
 - Player не реализует backend-интерфейс и не ищет произвольный implementor на Pawn.
-  Monitor Physical Begin/End типизированы, root не затирает successor handle из End callback.
+  Monitor Physical Begin/End типизированы. Root сохраняет handle при отказе повторного Begin,
+  удерживает активный provider до End независимо от изменения конфигурации и не затирает
+  successor handle из End callback. Recursive Begin и Begin при shutdown отклоняются.
   IDIVEPawnPhysicalDrive остаётся SPI явно назначенного provider. Debug actions в RuntimeDev
   наследуют UDIVEDeviceAction напрямую. Активный dev KBM adapter обращается только к root.
 - Единственный оставленный внешний compatibility surface — read-only
@@ -35,38 +41,56 @@
   предыдущего фокуса без перехвата чужого UI/отозванного input lease. Потеря viewport
   focus своего пользователя/деактивация приложения отменяет незавершённый жест.
 
-**Serialized migration выполнена в обеих копиях.** KDP5.9 обработана через UE5.9;
-исходная KDP — через её UE5.8, без повышения версии ассетов. В каждой очищены14старых
-exports/8disabled Admin entries в7пакетах (3BP/4ExternalActors). Backups всех пакетов
-сверены SHA256 с исходными файлами. KDP5.9 reload Content Audit:9packages/0errors,
-legacy exports0. UE5.8 independent migration reload:0exports/0errors.
-Одноразовый связанный с Runtime migration commandlet убран из production Source;
-воспроизводимый engine-only Editor tool — Tests/Migration (52daf4d).
-Backups: LegacyBackup и LegacyBackupUE58 внутри текущего output, до приёмки владельцем.
+Serialized migration выполнена в обеих копиях их собственными UE: в каждой удалены
+14legacy exports/8disabled Admin entries в7packages. В Pawn Canceled переведён с
+Released на HandlePrimaryActionCanceled, Completed сохранён. Backup всех изменённых
+пакетов проверен SHA256; повторная загрузка даёт0изменений/0errors. Нативные старые
+stubs/мигратор удалены из production; engine-only Editor tool хранится в Tests/Migration.
+Backups LegacyBackup/LegacyBackupUE58/InputBackupUE59/InputBackupUE58 сохраняются
+до приёмки владельцем; восстановление — с совместимым Source DIVE, см. README инструмента.
 
-Проверки по последовательным source snapshots:
-- UE5.9 Editor/corpus81 PASS на окончательном Source до итоговой матрицы:81success,
-  0warnings/failed/notRun, без ранних startup ошибок. GeometryMatrix:
-  X/Y/Z, radius0.2/1/10, near/far/front/back, scale1/(2,1,1),30/120fps;
-  ControlsMovingParentAndProjectionChanges покрывает все3controls, движущийся parent,
-  смену проекции, Cancel только control без отката внешнего parent. Menu keyboard/Chrome
-  проходят через реальные Slate events. Для Threaded тест явно задаёт тот же gain,
-  штатный default0.35 не приравнивается к Rotary0.25.
-- Новый owner-focus test сначала упал из-за отсутствия второго hardware Slate user
-  в fixture (runtime assert не приписывается). Fixture исправлен штатным first-input
-  registration. Один узкий прогон остановлен до старта tests на readiness wait2FPS;
-  не является PASS. Acceptance host теперь, как KDP runner, отключает SSGI.
-- До последних Source изменений прошла полная optional matrix предыдущего среза:
-  on/off/absent Editor/GameDevelopment/Shipping,4packaged smoke, DLL imports и UI11
-  наDPI1.5/2. Этот результат относится к сохранённым final-source-inputs.json,
-  **не является итоговой приёмкой текущего Source**.
-- KDP5.9 Editor/Audit собраны до удаления runtime stubs; требуется свежий deploy/build.
+| Финальный gate | Результат |
+|---|---|
+| UE5.9 Editor/Game Development/Shipping, GRIP on/off/absent | 9сборок PASS |
+| Runtime/UI corpus on/off/absent | по82;0warnings/failed/notRun |
+| Development/Shipping packaged smoke on/off | 4реальных запуска PASS |
+| No-GRIP DLL imports off/absent | GRIPCore/GRIPRuntime imports отсутствуют |
+| UI 1920×1080/DPI1.5 и3840×2160/DPI2 | по18;0warnings/failed/notRun |
+| Standalone Editor SharedPipeline/PIEStartup | 2PASS;0warnings/failed/notRun |
+| KDP UE5.8 / KDP5.9 build и runtime | обе сборки; по79tests,0failed/notRun |
+| KDP UE5.8 / KDP5.9 Content Audit | по9packages/0errors; primary wiring корректна |
+| KDP UE5.8 / KDP5.9 реальный Pawn Editor PIE | по1PASS |
+| UE5.9 Map_KDP cook | PASS;0errors |
 
-Остаток: повторить optional/package/DPI/Editor PIE gates на
-окончательном Source; обновить deployment и проверить реальные KDP Pawn PIE/audit/cook.
-Физический VR/Alt-Tab и удобство на моделях владельца — ручная приёмка.
-Outputs: F:/repositories/DIVE-validation/2026-12-17-u1-u5; общий budget20GiB,
-compact1GiB, хранение до31.12.2026, backups — до приёмки с последующим согласованным сроком.
+Geometry regression покрывает X/Y/Z, radius0.2/1/10, near/far/front/back,
+scale1/(2,1,1),30/60/120/144Hz, обе стороны боковой плоскости и exact0.
+Moving-parent/projection regression проверяет все3controls и4частоты. Menu/Chrome/
+focus/routing проходят через реальные Slate events. В runtime/PIE KDP есть отдельный
+warning MESS Hand unresolved на тестовом Pawn без MESS Hand. Cook выдаёт28warnings
+старых Marketplace PoseAsset; ошибки отсутствуют. Это не приёмка MESS authoring.
+SSGI выключен только в процессах автоматической проверки из-за UE multi-view AO;
+Config этим не менялся. Пользовательские input/материалы/VR оцениваются вручную.
+
+Перепроверка выявила и исправила два дополнительных дефекта: повторный root Begin
+терял handle при Busy; UE5.8 UEditableTextBox::SetWidgetStyle удерживал &InStyle,
+а Outliner передавал локальную копию. Active provider теперь удерживается root,
+SearchWidgetStyle — UPROPERTY на Outliner. Оба regression проходят; engine Source
+не изменялся. Сначала UE5.8 воспроизводимо падал на font shaping, затем полный
+корпус и latent paint/click прошли. Сохранённые неуспешные diagnostics не являются PASS.
+Широкий Editor filter захватил ProjectPIESession, которому нужен проектный DefaultPawn;
+standalone gate явно выбирает SharedPipeline/PIEStartup, KDP проверяется отдельно.
+
+Source GRIP/ACTS/MESS этим проходом не менялся. Read-only IsSessionActive World adapter
+остаётся действующим query для ACTSRuntimeDev согласно ARCHITECTURE §5; state/input/
+camera в нём нет. Активный dev KBM adapter соответствует контракту RuntimeDev и не
+является мёртвым кодом. Устаревшие dispatch/aliases/stubs удалены.
+
+Результаты: F:/repositories/DIVE-validation/2026-12-17-u1-u5/final-summary.json;
+final-source-inputs.json, per-project build pins и timestamped receipts определяют
+точный Source/dependency/binary snapshot. Инструменты находятся в Git, outputs — вне Git.
+Общий budget20GiB, compact1GiB; хранение до31.12.2026, backups — до приёмки владельцем.
+После CRC/SHA256 проверки compact archive временные hosts/packages/cook удаляются.
+Подробный сценарий ручной приёмки — TESTING.md. Весь эталон до неё не закрыт.
 
 ## Аудит UX и legacy — 17.12.2026
 
@@ -245,8 +269,11 @@ keyboard list selection соответствует visual selection, menu раб
 lifecycle/routing tests, затем optional GRIP on/off/absent Editor/Game Development/
 Shipping и packaged smoke, UI DPI/resize и actual project Pawn PIE/audit/cook UE5.9.
 Рабочая копия/зависимости закрепляются inputs; отдельная ручная приёмка владельца на
-его ручках/тумблерах и физическом VR остаётся обязательной. Legacy tools удаляются
-в этом проходе после замены проверок, не остаются бессрочным «когда-нибудь» backlog.
+его ручках/тумблерах и физическом VR остаётся обязательной. Устаревшие runtime aliases/slots/stubs удаляются после миграции consumers.
+Действующий RuntimeDev KBM adapter сохраняется как dev-инструмент по архитектурному
+контракту §5; его legacy input не переходит в Runtime/Bridge. Read-only World query
+нельзя удалить до миграции ACTS consumer его владельцем; выход из зависимости —
+явный Controller query и сборка ACTS без DIVESessionSubsystem, не изменение GRIP.
 Это план работ по поручению, а не утверждение, что исправления уже выполнены.
 
 Диагностические результаты — F:/repositories/DIVE-validation/2026-12-17-ux-audit;
