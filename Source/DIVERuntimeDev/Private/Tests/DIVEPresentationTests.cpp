@@ -783,97 +783,102 @@ bool FDIVEGestureGeometryMatrix::RunTest(const FString &)
 		for (const float Radius : {0.2f, 1.f, 10.f})
 			for (const float Side : {-1.f, 1.f})
 				for (const bool Scaled : {false, true})
-					for (const int32 Fps : {30, 120})
-					{
-						FPresentationFixture F;
-						if (!F.Session || !F.Session->IsSessionActive())
-							return false;
-						F.Session->EndSession();
-						F.Device->UnregisterDevice();
-						F.Base->SetWorldScale3D(Scaled ? FVector(2, 1, 1) : FVector::OneVector);
-						auto *Rotary = NewObject<UDIVERotaryDriveAction>(F.Device);
-						Rotary->Axis = Axis;
-						Rotary->bLimitAngle = false;
-						F.Device->Bindings[0].Actions = {Rotary};
-						if (!TestEqual(TEXT("Geometry profile registers"), F.Device->RegisterDevice(),
-						               EDIVEActionReason::None))
-							return false;
-						F.Device->RequestInspection(F.PC, FDIVESessionParams());
-						const FVector A = Axis == EDIVEDriveAxis::X   ? FVector::ForwardVector
-						                  : Axis == EDIVEDriveAxis::Y ? FVector::RightVector
-						                                              : FVector::UpVector;
-						const FVector Rim =
-						    (Axis == EDIVEDriveAxis::X ? FVector::RightVector : FVector::ForwardVector) * Radius * Side;
-						const auto Frame = F.Base->GetComponentTransform();
-						const FVector Center = F.Part->GetComponentLocation();
-						auto Context =
-						    F.Device->MakeActionContext(FDIVEFocusTarget::FromPrimitive(F.Part), F.Part->GetFName(), {},
-						                                FHitResult(), F.Device->Bindings[0].BindingId);
-						Context.PickHit.bBlockingHit = true;
-						Context.PickHit.ImpactPoint = Center + Frame.TransformVector(Rim);
-						Context.bHasViewSample = true;
-						Context.ViewLocation = Center - Frame.TransformVector(Rim).GetSafeNormal() * 100.f +
-						                       Frame.TransformVector(A) * .01f;
-						Context.ViewRotation = (Center - Context.ViewLocation).Rotation();
-						Context.PickRayDir = (Context.PickHit.ImpactPoint - Context.ViewLocation).GetSafeNormal();
-						const auto Baseline = F.Part->GetRelativeTransform();
-						if (!TestTrue(TEXT("Edge geometry Begin"),
-						              F.Session->TryBeginContinuousAction(Rotary, Context)))
-							return false;
-						const FVector Tangent = Frame.TransformVector(FVector::CrossProduct(A, Rim));
-						const FVector Right = Context.ViewRotation.RotateVector(FVector::RightVector);
-						const FVector Up = Context.ViewRotation.RotateVector(FVector::UpVector);
-						const FVector2D Direction =
-						    FVector2D(FVector::DotProduct(Tangent, Right), -FVector::DotProduct(Tangent, Up))
-						        .GetSafeNormal();
-						for (int32 Step = 0; Step < Fps; ++Step)
+					for (const int32 Fps : {30, 60, 120, 144})
+						for (const float EdgeOffset : {-0.01f, 0.f, 0.01f})
 						{
+							FPresentationFixture F;
+							if (!F.Session || !F.Session->IsSessionActive())
+								return false;
+							F.Session->EndSession();
+							F.Device->UnregisterDevice();
+							F.Base->SetWorldScale3D(Scaled ? FVector(2, 1, 1) : FVector::OneVector);
+							auto *Rotary = NewObject<UDIVERotaryDriveAction>(F.Device);
+							Rotary->Axis = Axis;
+							Rotary->bLimitAngle = false;
+							F.Device->Bindings[0].Actions = {Rotary};
+							if (!TestEqual(TEXT("Geometry profile registers"), F.Device->RegisterDevice(),
+							               EDIVEActionReason::None))
+								return false;
+							F.Device->RequestInspection(F.PC, FDIVESessionParams());
+							const FVector A = Axis == EDIVEDriveAxis::X   ? FVector::ForwardVector
+							                  : Axis == EDIVEDriveAxis::Y ? FVector::RightVector
+							                                              : FVector::UpVector;
+							const FVector Rim =
+							    (Axis == EDIVEDriveAxis::X ? FVector::RightVector : FVector::ForwardVector) * Radius *
+							    Side;
+							const auto Frame = F.Base->GetComponentTransform();
+							const FVector Center = F.Part->GetComponentLocation();
+							auto Context =
+							    F.Device->MakeActionContext(FDIVEFocusTarget::FromPrimitive(F.Part), F.Part->GetFName(),
+							                                {}, FHitResult(), F.Device->Bindings[0].BindingId);
+							Context.PickHit.bBlockingHit = true;
+							Context.PickHit.ImpactPoint = Center + Frame.TransformVector(Rim);
+							Context.bHasViewSample = true;
+							Context.ViewLocation = Center - Frame.TransformVector(Rim).GetSafeNormal() * 100.f +
+							                       Frame.TransformVector(A) * EdgeOffset;
+							Context.ViewRotation = (Center - Context.ViewLocation).Rotation();
+							Context.PickRayDir = (Context.PickHit.ImpactPoint - Context.ViewLocation).GetSafeNormal();
+							const auto Baseline = F.Part->GetRelativeTransform();
+							if (!TestTrue(TEXT("Edge geometry Begin"),
+							              F.Session->TryBeginContinuousAction(Rotary, Context)))
+								return false;
+							const FVector Tangent = Frame.TransformVector(FVector::CrossProduct(A, Rim));
+							const FVector Right = Context.ViewRotation.RotateVector(FVector::RightVector);
+							const FVector Up = Context.ViewRotation.RotateVector(FVector::UpVector);
+							const FVector2D Direction =
+							    FVector2D(FVector::DotProduct(Tangent, Right), -FVector::DotProduct(Tangent, Up))
+							        .GetSafeNormal();
+							for (int32 Step = 0; Step < Fps; ++Step)
+							{
+								FDIVEInteractionUpdate Update;
+								Update.ViewLocation = Context.ViewLocation;
+								Update.ViewRotation = Context.ViewRotation;
+								// Deliberately jump the ray to the opposite rim. Screen motion remains consistent.
+								Update.PickRayDir =
+								    (Center - Frame.TransformVector(Rim) - Update.ViewLocation).GetSafeNormal();
+								Update.ScreenDelta = Direction * (60.f / Fps);
+								Update.DeltaTime = 1.f / Fps;
+								F.Session->UpdateActiveInteraction(Update);
+							}
+							TestTrue(
+							    TEXT(
+							        "Edge X/Y/Z near/far and scale produce the same 15 degree gesture across frame rates and both sides of the edge plane"),
+							    F.Part->GetRelativeRotation().Quaternion().Equals(
+							        FQuat(A, FMath::DegreesToRadians(15.f)), .001f));
+							F.Player->HandlePrimaryActionCanceled();
+							TestTrue(TEXT("Geometry Cancel restores the complete baseline"),
+							         F.Part->GetRelativeTransform().Equals(Baseline, .001f));
+
+							// Face-on mapping follows the pointer's angular path, independent of physical radius.
+							Context.bHasViewSample = true;
+							Context.ViewLocation = Center - Frame.TransformVector(A).GetSafeNormal() * 100.f * Side;
+							Context.ViewRotation = (Center - Context.ViewLocation).Rotation();
+							Context.PickRayDir = (Context.PickHit.ImpactPoint - Context.ViewLocation).GetSafeNormal();
+							if (!TestTrue(TEXT("Face geometry Begin"),
+							              F.Session->TryBeginContinuousAction(Rotary, Context)))
+								return false;
 							FDIVEInteractionUpdate Update;
 							Update.ViewLocation = Context.ViewLocation;
 							Update.ViewRotation = Context.ViewRotation;
-							// Deliberately jump the ray to the opposite rim. Screen motion remains consistent.
-							Update.PickRayDir =
-							    (Center - Frame.TransformVector(Rim) - Update.ViewLocation).GetSafeNormal();
-							Update.ScreenDelta = Direction * (60.f / Fps);
-							Update.DeltaTime = 1.f / Fps;
+							Update.PickRayDir = Context.PickRayDir;
 							F.Session->UpdateActiveInteraction(Update);
+							for (int32 Step = 1; Step <= Fps; ++Step)
+							{
+								const FVector Point =
+								    Center +
+								    Frame.TransformVector(
+								        FQuat(A, FMath::DegreesToRadians(10.f * Step / Fps)).RotateVector(Rim));
+								Update.PickRayDir = (Point - Update.ViewLocation).GetSafeNormal();
+								Update.ScreenDelta = FVector2D(0, -100.f / Fps);
+								Update.DeltaTime = 1.f / Fps;
+								F.Session->UpdateActiveInteraction(Update);
+							}
+							TestTrue(
+							    TEXT("Face X/Y/Z front/back, radius, nonuniform scale and fps preserve 10 degree path"),
+							    F.Part->GetRelativeRotation().Quaternion().Equals(
+							        FQuat(A, FMath::DegreesToRadians(10.f)), .001f));
+							F.Player->HandlePrimaryActionCanceled();
 						}
-						TestTrue(TEXT("Edge X/Y/Z near/far and scale produce the same 15 degree gesture at 30/120 fps"),
-						         F.Part->GetRelativeRotation().Quaternion().Equals(
-						             FQuat(A, FMath::DegreesToRadians(15.f)), .001f));
-						F.Player->HandlePrimaryActionCanceled();
-						TestTrue(TEXT("Geometry Cancel restores the complete baseline"),
-						         F.Part->GetRelativeTransform().Equals(Baseline, .001f));
-
-						// Face-on mapping follows the pointer's angular path, independent of physical radius.
-						Context.bHasViewSample = true;
-						Context.ViewLocation = Center - Frame.TransformVector(A).GetSafeNormal() * 100.f * Side;
-						Context.ViewRotation = (Center - Context.ViewLocation).Rotation();
-						Context.PickRayDir = (Context.PickHit.ImpactPoint - Context.ViewLocation).GetSafeNormal();
-						if (!TestTrue(TEXT("Face geometry Begin"),
-						              F.Session->TryBeginContinuousAction(Rotary, Context)))
-							return false;
-						FDIVEInteractionUpdate Update;
-						Update.ViewLocation = Context.ViewLocation;
-						Update.ViewRotation = Context.ViewRotation;
-						Update.PickRayDir = Context.PickRayDir;
-						F.Session->UpdateActiveInteraction(Update);
-						for (int32 Step = 1; Step <= Fps; ++Step)
-						{
-							const FVector Point =
-							    Center + Frame.TransformVector(
-							                 FQuat(A, FMath::DegreesToRadians(10.f * Step / Fps)).RotateVector(Rim));
-							Update.PickRayDir = (Point - Update.ViewLocation).GetSafeNormal();
-							Update.ScreenDelta = FVector2D(0, -100.f / Fps);
-							Update.DeltaTime = 1.f / Fps;
-							F.Session->UpdateActiveInteraction(Update);
-						}
-						TestTrue(
-						    TEXT("Face X/Y/Z front/back, radius, nonuniform scale and fps preserve 10 degree path"),
-						    F.Part->GetRelativeRotation().Quaternion().Equals(FQuat(A, FMath::DegreesToRadians(10.f)),
-						                                                      .001f));
-						F.Player->HandlePrimaryActionCanceled();
-					}
 	FPresentationFixture F;
 	F.Base->SetRelativeScale3D(FVector(-1, 1, 1));
 	TestFalse(TEXT("Negative scale is rejected"), DIVE::IsKinematicControlProfile(F.Part));
@@ -1000,7 +1005,7 @@ bool FDIVEControlMovingParentMatrix::RunTest(const FString &)
 {
 	for (int32 Kind = 0; Kind < 3; ++Kind)
 		for (auto Axis : {EDIVEDriveAxis::X, EDIVEDriveAxis::Y, EDIVEDriveAxis::Z})
-			for (int32 Fps : {30, 120})
+			for (int32 Fps : {30, 60, 120, 144})
 			{
 				FPresentationFixture F;
 				if (!F.Session || !F.Session->IsSessionActive())

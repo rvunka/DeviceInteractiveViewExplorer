@@ -39,7 +39,7 @@ RenderOffscreen может быть чёрным. Композиция не яв
 report без Failed/NotRun и свежий smoke JSON с passed=true. Timestamped logs,
 receipts и inputs manifests связывают команды с конкретным содержимым копии.
 Отдельные smoke JSON сохраняются до следующего запуска; latest файлы — указатели.
-`editor-test --prefix DIVEAcceptance.Editor.` запускает отдельный EditorContext набор
+`editor-test --prefix DIVE.Authoring.` запускает отдельный EditorContext набор
 без -game (SharedPipeline/PIEStartup). Runtime `test` сохраняет -game.
 Editor tests требуют certificate успешной сборки с совпадающими native inputs и DLL;
 packaged smoke — certificate соответствующих variant, host inputs и package products.

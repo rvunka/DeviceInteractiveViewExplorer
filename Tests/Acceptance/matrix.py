@@ -74,6 +74,8 @@ def main():
     for x, y, dpi in ((1920, 1080, 1.5), (3840, 2160, 2)):
         call("test", "--prefix", "DIVE.UI.+DIVEAcceptance.UI.", "--resx", str(x), "--resy", str(y), "--dpi", str(dpi))
         write_json(output / ("final-ui-" + str(x) + ".json"), json.loads((output / "last-test.json").read_text(encoding="utf-8")))
+    call("editor-test", "--prefix", "DIVE.Authoring.")
+    write_json(output / "final-editor-pie.json", json.loads((output / "last-test.json").read_text(encoding="utf-8")))
     write_json(output / "final-matrix-progress.json", {"completed": completed, "complete": True})
 
 
