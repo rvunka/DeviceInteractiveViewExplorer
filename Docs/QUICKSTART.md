@@ -344,6 +344,8 @@ bounds player viewport, включая DPI и выравнивание.
 публикации topology/catalog или потере journal cursor выполняется полная перепроекция.
 Источник ревизии — RuntimeState.GetPresentationRevision и его журнал изменений;
 усекающий int32 wrapper GetOutlinerRevision удалён.
+DIVEPlayerQuery::FindLocalPlayerController удалён: host задаёт Controller явно,
+контроллер существующей сессии доступен через GetSessionController.
 
 ## Обновление со старых штатных Admin actions
 

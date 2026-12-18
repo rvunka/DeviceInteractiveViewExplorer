@@ -1,5 +1,25 @@
 # Реализация DIVE и приведение к эталону
 
+## Финальная гигиена перед публикацией — 18.12.2026
+
+Source8b5a248: CachedStyle меню стал UPROPERTY(Transient), чтобы GC удерживал custom
+RowFont даже до создания строк. MenuStyleFontLifetime проверяет удержание и освобождение.
+Удалены неиспользуемые Runtime/Public Utils/DIVEPlayerQuery.h и Runtime/Private cpp;
+три smoke-consumers используют GetSessionController уже выбранной сессии. Удалён
+пустой include из MonitorSession. Поиск callers выполнен по Source всех плагинов KDP;
+GRIP/ACTS/MESS не редактировались. Остальные legacy adapters имеют активных consumers.
+
+Проверки последнего Source: обе KDP UE5.8/5.9 build, по80runtime/UI tests,
+по9packages/0errors audit и реальный Pawn PIE1; cook KDP5.9 —0errors.
+Project warnings — MESS Hand; cook warnings —28старых Marketplace PoseAsset.
+Полная optional/packaged/DPI matrix ниже относится к11e7dd9; заново на GC cleanup
+не запускалась. Новое поведение проверено runtime-тестом и cook, не переносом старого PASS.
+Архив прежнего этапа повторно проверен CRC/SHA256 всех1157files;16asset backups целы.
+
+Новый output F:/repositories/DIVE-validation/2026-12-18-final-hygiene;
+общий budget20GiB/compact1GiB, хранение до01.01.2027. Прежние backups не удаляются.
+Source/Docs копии KDP5.9 синхронизируются с публикуемым Git-срезом.
+
 ## Реализация U1–U5 — автоматическая приёмка завершена
 
 Проверка18.12.2026: production Source — fe0c681 (включает ownership fix11c724b),
