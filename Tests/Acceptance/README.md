@@ -65,6 +65,8 @@ KDP inputs дописываются в receipt отдельно от inputs из
 `--project-root` выбирает исходную KDP либо KDP5.9; `--engine` должен соответствовать
 версии выбранного проекта. `--prefix` с test/pie даёт точное воспроизведение отдельного
 сценария и не заменяет весь corpus. После изменения Content выполнить build для нового pin.
+Build pins независимы: kdp58-built-inputs.json и kdp59-built-inputs.json, чтобы проверка
+одной копии не аннулировала другую. Timestamped receipts сохраняют точную сборку.
 
 `python Tests/Acceptance/compact.py --output <run>` сохраняет reports, receipts,
 снимки исходников fixtures/dependencies и проверяет CRC/SHA-256 каждого файла архива.

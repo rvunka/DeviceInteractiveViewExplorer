@@ -25,6 +25,7 @@ def main():
         raise SystemExit("Expected the canonical KDP or its explicit KDP 5.9 migration copy")
     dive = kdp / "Plugins" / PLUGIN.name
     project = kdp / "KDP.uproject"
+    tag = "kdp59" if kdp.name == "KDP 5.9" else "kdp58"
     def selected_inputs():
         return {"DIVE": inputs(dive / "Source"), "project_source": inputs(kdp / "Source"),
                 "project_config": inputs(kdp / "Config"), "project_content": inputs(kdp / "Content/Project"),
@@ -35,7 +36,7 @@ def main():
         files += list((kdp / "Plugins").glob("*/Binaries/Win64/UnrealEditor-*.dll"))
         return {p.relative_to(kdp).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}
     selected = selected_inputs()
-    built = output / "kdp-built-inputs.json"
+    built = output / (tag + "-built-inputs.json")
     if args.operation == "build":
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
         archive = output / ("kdp-source-" + stamp + ".zip")
@@ -107,7 +108,6 @@ def main():
         wiring = {"project": str(project), "canceled_to_cancel": any(p.endswith(":Canceled") for p in canceled),
                   "completed_to_release": any(p.endswith(":Completed") for p in released),
                   "no_canceled_commit": not any(p.endswith(":Canceled") for p in released)}
-        tag = "kdp59" if kdp.name == "KDP 5.9" else "kdp58"
         write_json(output / (tag + "-primary-input-wiring.json"), wiring)
         write_json(output / (tag + "-content-audit.json"), audit)
         if not all(wiring[k] for k in ("canceled_to_cancel", "completed_to_release", "no_canceled_commit")):
@@ -117,6 +117,7 @@ def main():
         if data.get("failed", 0) or data.get("notRun", 0) or not data.get("tests"):
             raise SystemExit("KDP report failed/notRun/empty")
         write_json(output / ("last-kdp-" + args.operation + ".json"), {"report": str(report / "index.json"), "tests": len(data["tests"])})
+        write_json(output / ("last-" + tag + "-" + args.operation + ".json"), {"report": str(report / "index.json"), "tests": len(data["tests"])})
 
 
 if __name__ == "__main__":
