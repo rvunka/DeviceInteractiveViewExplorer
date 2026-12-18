@@ -11,7 +11,10 @@ GRIP/ACTS/MESS не редактировались. Остальные legacy ad
 
 Проверки последнего Source: обе KDP UE5.8/5.9 build, по80runtime/UI tests,
 по9packages/0errors audit и реальный Pawn PIE1; cook KDP5.9 —0errors.
-Project warnings — MESS Hand; cook warnings —28старых Marketplace PoseAsset.
+Project warnings — MESS Hand. Последний cook содержит34строки предупреждений:
+28строк о14старых Marketplace PoseAsset (повторный вывод) и6строк AsyncIoDelete о
+двух временных каталогах (также повторный вывод). KDP-Cooked после архивации удалён;
+проверено отсутствие этих каталогов. Ошибок cook нет.
 Полная optional/packaged/DPI matrix ниже относится к11e7dd9; заново на GC cleanup
 не запускалась. Новое поведение проверено runtime-тестом и cook, не переносом старого PASS.
 Архив прежнего этапа повторно проверен CRC/SHA256 всех1157files;16asset backups целы.
@@ -23,8 +26,10 @@ Source/Docs копии KDP5.9 синхронизируются с публику
 ## Реализация U1–U5 — автоматическая приёмка завершена
 
 Проверка18.12.2026: production Source — fe0c681 (включает ownership fix11c724b),
-окончательные tests —11e7dd9, runner —519fcb6. Рабочие Source канонической KDP и
-KDP5.9 совпадают с final-source-inputs.json. Автоматизируемая часть U1–U5 выполнена;
+окончательные tests —11e7dd9, runner —519fcb6. Это предыдущий срез до финальной
+гигиены, описанной выше. На этом срезе обе копии Source совпадали с его
+final-source-inputs.json; после8b5a248 этот manifest не описывает текущий Source.
+Автоматизируемая часть U1–U5 выполнена;
 ручная приёмка удобства на моделях владельца и физического VR открыта.
 
 <a id="реализация-u1u5--в-работе"></a>
