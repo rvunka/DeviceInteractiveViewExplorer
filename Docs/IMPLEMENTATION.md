@@ -1,5 +1,19 @@
 # Реализация DIVE и приведение к эталону
 
+## Полная повторная проверка текущего кода — 18.12.2026
+
+Source8b5a248 / исходный HEADc271943: выполнен новый полный прогон без resume и
+без использования старых PASS. Девять optional сборок, четыре packaged запуска,
+по83runtime/UI tests on/off/absent, по19UI tests DPI1.5/2 и2Editor tests прошли.
+Обе KDP UE5.8/5.9: build,80runtime tests, audit9packages/0errors, Pawn PIE1 прошли;
+cook карты KDP5.9 успешен. Fail/NotRun отсутствуют; MESS Hand warnings проектных
+fixtures и предупреждения cook остаются в свежих логах, не скрываются.
+Source зафиксирован manifest и сверен после полного прогона. Ручная UX/VR-приёмка
+остаётся открытой. Предыдущие ограничения объёма проверки ниже — история срезов.
+Evidence: F:/repositories/DIVE-validation/2026-12-18-full-current/final-summary.json,
+compact-evidence.zip. Budget20GiB/compact1GiB, хранение до01.01.2027.
+
+
 ## Финальная гигиена перед публикацией — 18.12.2026
 
 Source8b5a248: CachedStyle меню стал UPROPERTY(Transient), чтобы GC удерживал custom
