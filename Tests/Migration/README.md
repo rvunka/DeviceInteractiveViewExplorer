@@ -29,3 +29,18 @@ F:/repositories/DIVE-validation. Проверить SHA256 backups против 
 
 Срез18.12: инструмент собран UE5.8; dry-run исходной KDP нашёл14exports в7packages,
 8disabled binding entries,0blocking references. Результат Apply — в IMPLEMENTATION.
+
+## Исправление primary Canceled
+
+После установки актуального DIVE, где есть HandlePrimaryActionCanceled, тем же
+Editor tool выполнить `-run=DIVECancelInputMigration -Blueprint=<Pawn BP path>`.
+Сначала dry-run с Output: он перенаправляет только провод Canceled от Enhanced Input
+из HandlePrimaryActionReleased в новый Cancel, сохраняя Completed и target/continuation.
+Граф компилируется в памяти. Apply требует нового BackupRoot и создаёт отдельную
+резервную копию Pawn BP до сохранения. Повторный dry-run после reload должен дать
+0изменений/0compile errors. KDP audit runner отдельно проверяет реальную разводку.
+Инструмент по-прежнему не линкует DIVE; BlueprintGraph/UnrealEd нужны только Editor.
+
+Предыдущие пакеты восстанавливать только вместе с совместимой версией DIVE.
+Нельзя загружать backup со старыми классами после их удаления или граф Cancel на
+версии без этого метода. Сохранённые backups каждой копии проверяются SHA256.

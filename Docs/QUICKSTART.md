@@ -207,7 +207,9 @@ user/pointer, mode/target/session loss закрывает press. Провери�
 При удерживаемом HandleOrbitPressed метод HandleOrbitDelta игнорирует дельту.
 Для primary направлять Completed в Released, а Canceled в HandlePrimaryActionCanceled;
 для orbit/manual rotate оба события завершают соответствующий Released. Проверить
-завершение при удалении IMC/потере ввода. Exit разрешён при открытом меню.
+завершение при удалении IMC/потере ввода. Перед снятием собственного IMC проект
+явно вызывает HandlePrimaryActionCanceled (либо отзывает input lease): Canceled
+событие Enhanced Input не заменяет уведомление о любом изменении контекстов. Exit разрешён при открытом меню.
 Смена режима отменяет несовместимый live-жест и освобождает pointer.
 
 Legacy KBM (dev-only): MMB — orbit, колесо — zoom/hold distance, LMB — primary,

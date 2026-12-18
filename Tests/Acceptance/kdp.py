@@ -94,6 +94,23 @@ def main():
                "scope": "Build: source invariant. Runtime: pinned binaries, DIVE source and project inputs invariant; later uncompiled dependency edits are not certified."})
     if not unchanged:
         raise SystemExit("Inputs relevant to this operation changed; repeat from a stable pinned build.")
+    if args.operation == "audit":
+        audit = json.loads((output / "kdp-content-audit.json").read_text(encoding="utf-8-sig"))
+        pawn = [row for row in audit.get("packages", []) if row.get("package") == "/Game/Project/Blueprints/BP_SimpleCameraCharacter"]
+        if len(pawn) != 1:
+            raise SystemExit("Project Pawn is missing from the content audit")
+        def links(function):
+            return [link for call in pawn[0].get("calls", []) if call.get("function") == function
+                    for pin in call.get("pins", []) if pin.get("name") == "execute" for link in pin.get("links", [])]
+        released, canceled = links("HandlePrimaryActionReleased"), links("HandlePrimaryActionCanceled")
+        wiring = {"project": str(project), "canceled_to_cancel": any(p.endswith(":Canceled") for p in canceled),
+                  "completed_to_release": any(p.endswith(":Completed") for p in released),
+                  "no_canceled_commit": not any(p.endswith(":Canceled") for p in released)}
+        tag = "kdp59" if kdp.name == "KDP 5.9" else "kdp58"
+        write_json(output / (tag + "-primary-input-wiring.json"), wiring)
+        write_json(output / (tag + "-content-audit.json"), audit)
+        if not all(wiring[k] for k in ("canceled_to_cancel", "completed_to_release", "no_canceled_commit")):
+            raise SystemExit("Primary input wiring does not separate Completed commit from Canceled rollback")
     if args.operation in {"test", "pie"}:
         data = json.loads((report / "index.json").read_text(encoding="utf-8-sig"))
         if data.get("failed", 0) or data.get("notRun", 0) or not data.get("tests"):
