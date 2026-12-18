@@ -89,6 +89,8 @@ KDP build пересчитывает граф UBT (`-NoUBTMakefiles`), чтоб�
 DIVE Source и project Source/Config/Content, привязаны к сохранённой сборке и не
 сертифицируют последующие незасобранные изменения зависимостей. Параллельные правки
 GRIP не означают изменения уже загруженного binary. Это различие фиксируется в receipt.
+Content pin включает Project, __ExternalActors__/Project и __ExternalObjects__/Project,
+чтобы размещённые экземпляры карты участвовали в проверке неизменности.
 Cook использует SkipZenStore и отдельный KDP-Cooked.
 
 У UE5.8 SSGI AO есть assert на нескольких view. KDP UI/input и PIE запускаются с

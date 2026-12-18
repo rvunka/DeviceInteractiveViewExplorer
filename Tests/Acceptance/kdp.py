@@ -28,7 +28,10 @@ def main():
     tag = "kdp59" if kdp.name == "KDP 5.9" else "kdp58"
     def selected_inputs():
         return {"DIVE": inputs(dive / "Source"), "project_source": inputs(kdp / "Source"),
-                "project_config": inputs(kdp / "Config"), "project_content": inputs(kdp / "Content/Project"),
+                "project_config": inputs(kdp / "Config"),
+                "project_content": {root + "/" + name: digest
+                                    for root in ("Project", "__ExternalActors__/Project", "__ExternalObjects__/Project")
+                                    for name, digest in inputs(kdp / "Content" / root).items()},
                 "GRIP": inputs(dive.parent / "GraspRigidbodyInertialPhysics/Source"),
                 "SharedPluginUtils": inputs(dive.parent / "SharedPluginUtils/Source")}
     def binary_inputs():
