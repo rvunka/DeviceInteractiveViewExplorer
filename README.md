@@ -6,6 +6,9 @@ DIVE предоставляет модальный осмотр устройст
 
 ## Документация
 
+- [Рабочая версия и точка продолжения](Docs/WORKING_BASELINE.md) — main, включённые
+  изменения, границы проверки и отложенные задачи.
+
 - [Эталонная архитектура 1.1](Docs/ARCHITECTURE.md) — единый целевой контракт:
   модули, ownership, definitions/executions, device state, Player session и мост.
 - [Текущая реализация](Docs/IMPLEMENTATION.md) — расхождения с эталоном,
