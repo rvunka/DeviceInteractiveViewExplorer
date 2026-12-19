@@ -8,6 +8,18 @@ inline const TCHAR *KinematicControlProfileField(const UPrimitiveComponent *Targ
 {
 	if (!IsValid(Target))
 		return TEXT("DriveTarget");
+	const FVector Scale = Target->GetComponentScale();
+	if (!FMath::IsFinite(Scale.X) || !FMath::IsFinite(Scale.Y) || !FMath::IsFinite(Scale.Z) ||
+	    Scale.X <= KINDA_SMALL_NUMBER || Scale.Y <= KINDA_SMALL_NUMBER || Scale.Z <= KINDA_SMALL_NUMBER)
+		return TEXT("Scale.PositiveNonzero");
+	for (const USceneComponent *Node = Target; Node; Node = Node->GetAttachParent())
+	{
+		const FVector RelativeScale = Node->GetRelativeScale3D();
+		if (!FMath::IsFinite(RelativeScale.X) || !FMath::IsFinite(RelativeScale.Y) ||
+		    !FMath::IsFinite(RelativeScale.Z) || RelativeScale.X <= KINDA_SMALL_NUMBER ||
+		    RelativeScale.Y <= KINDA_SMALL_NUMBER || RelativeScale.Z <= KINDA_SMALL_NUMBER)
+			return TEXT("Scale.PositiveNonzero");
+	}
 	if (Target->Mobility != EComponentMobility::Movable)
 		return TEXT("Mobility");
 	if (Target->IsWelded())

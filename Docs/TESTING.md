@@ -5,8 +5,11 @@ Editor corpus, optional backend matrix, persisted BP/cook/packaged runtime, UI h
 настоящая Editor PIE и read-only content audit KDP. Filesystem-регрессии runner
 запускаются отдельно: `python Tests/Acceptance/test_acceptance.py`. Версия проверенного
 кода, результаты матрицы/KDP и оставшиеся проверки ведутся только в
-[IMPLEMENTATION](IMPLEMENTATION.md#реализация-продолжения-блока-5--09122026).
+[IMPLEMENTATION](IMPLEMENTATION.md).
 Source/наличие теста и прежний PASS не заменяют report соответствующего среза.
+Итоговая проверка UE5.9, принятые gates и ограничения — [IMPLEMENTATION](IMPLEMENTATION.md).
+Изоляция templates задаётся Tests/Acceptance/.ubtignore; PIEStartup проверяет
+реальную Editor PIE без зависимости от пользовательского Pawn.
 
 После очистки KDP/Saved 08.12.2026 manifests, отчёты, архивы и Saved-only acceptance
 hosts по путям ниже недоступны. Результаты 20–23.11 — исторические сведения;
@@ -175,12 +178,11 @@ validation и объявлений тестов. UE, UBT, Automation, cook/packa
 Проверенная основа: DIVE `5d66460e2fae86d1fff93ccba8c1d516e24d33f0`,
 DIVEGRIPBridge `8110c14c12f8ec98c7578a79ccf0ffe82a264782` **с унаследованными локальными
 изменениями Source/Docs и untracked-файлами**. Один HEAD не определяет этот срез.
-[Before manifest](../../../Saved/DIVE-Documentation-2026-11-19-01a1f4c8/before-manifest.json)
-фиксирует SHA-256 рабочих файлов двух плагинов и исходный Git status;
-[результат документационной проверки](../../../Saved/DIVE-Documentation-2026-11-19-01a1f4c8/verification.json)
-показывает сохранность кода и проверку ссылок после правок. Эти локальные evidence
-не поставляются вместе с отдельным clone плагина; прежние результаты запусков
-из Audits относятся к своим срезам и не заменяют новые проверки.
+Исторические before-manifest.json и verification.json находились в
+`KDP/Saved/DIVE-Documentation-2026-11-19-01a1f4c8/`; они утрачены при очистке Saved
+08.12.2026. Первый фиксировал SHA-256 рабочих файлов двух плагинов и Git status,
+второй — сохранность кода и проверку ссылок после правок. Прежние результаты из
+Audits относятся к своим срезам и не заменяют новые проверки.
 
 ## Editor-валидация
 
@@ -215,7 +217,7 @@ Console `Automation RunTests DIVE.` запускает тот же префик�
   `DIVE.Actions.MomentaryPress`.
 - Валидация и жесты: `DIVE.Inspectable.IsDataValid`, `DIVE.Player.IsDataValid`,
   `DIVE.Drive.Mapping`, `DIVE.Drive.BuiltInActions`, `DIVE.Drive.DriveTarget`.
-- Сессия/интерфейс: `DIVE.PawnPhysicalDrive.Resolve`,
+- Сессия/интерфейс: `DIVE.PawnPhysicalDrive.ExplicitProviderOnly`,
   `DIVE.PawnPhysicalDrive.PhysicalGrabOnly`, `DIVE.Session.Lifecycle`,
   `DIVE.Session.WidgetPointerNoPrimary`.
 - Разборка: `DIVE.Disassembly.Phase1a`, `DIVE.Disassembly.Outliner`,
@@ -225,7 +227,9 @@ Console `Automation RunTests DIVE.` запускает тот же префик�
 WidgetPointerNoPrimary теперь требует hit панели; актуальный полный прогон проверяется
 также на отсутствие сообщений skip. Success без чтения отчёта не доказывает сценарий. Commandlet-прогон не закрывает Editor/PIE UI.
 PawnPhysicalDrive-тесты используют тестовые implementors и не являются интеграционной
-приёмкой реального GRIP provider. Отдельных bridge automation tests в его Source нет.
+приёмкой реального GRIP provider. Реальный backend проверяется в
+[BridgeSmoke](../Tests/Acceptance/Host/Source/DIVEAcceptanceHost/BridgeSmoke.cpp) и
+packaged smoke изолированного host; эти проверки входят в итоговую матрицу.
 
 ## Ручные сценарии текущей сборки
 

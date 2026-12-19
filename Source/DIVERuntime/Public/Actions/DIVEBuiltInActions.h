@@ -42,54 +42,6 @@ class DIVERUNTIME_API UDIVEIsolateAction : public UDIVEDeviceAction
 	virtual bool Execute_Implementation(const FDIVEActionContext &Context) override;
 };
 
-UCLASS(
-    BlueprintType, EditInlineNew,
-    meta =
-        (DisplayName = "DIVE Legacy Simulate Physics (Disabled)",
-         ToolTip =
-             "Serialized compatibility class; always refuses execution. Use the explicit RuntimeDev action for debugging."))
-class DIVERUNTIME_API UDIVESimulatePhysicsAction : public UDIVEDeviceAction
-{
-	GENERATED_BODY()
-
-  public:
-	UDIVESimulatePhysicsAction();
-	virtual bool IsDevelopmentOnly() const override
-	{
-		return true;
-	}
-
-	virtual bool CanExecute_Implementation(const FDIVEActionContext &Context) const override;
-	virtual FDIVEActionDisplayState GetDisplayState_Implementation(const FDIVEActionContext &Context) const override;
-
-  protected:
-	virtual bool Execute_Implementation(const FDIVEActionContext &Context) override;
-};
-
-UCLASS(
-    BlueprintType, EditInlineNew,
-    meta =
-        (DisplayName = "DIVE Legacy Delete Mesh (Disabled)",
-         ToolTip =
-             "Serialized compatibility class; always refuses execution. Use the explicit RuntimeDev action for debugging."))
-class DIVERUNTIME_API UDIVEDeleteMeshAction : public UDIVEDeviceAction
-{
-	GENERATED_BODY()
-
-  public:
-	UDIVEDeleteMeshAction();
-	virtual bool IsDevelopmentOnly() const override
-	{
-		return true;
-	}
-
-	virtual bool CanExecute_Implementation(const FDIVEActionContext &Context) const override;
-	virtual FDIVEActionDisplayState GetDisplayState_Implementation(const FDIVEActionContext &Context) const override;
-
-  protected:
-	virtual bool Execute_Implementation(const FDIVEActionContext &Context) override;
-};
-
 UCLASS(BlueprintType, EditInlineNew,
        meta = (DisplayName = "DIVE Notify Action",
                ToolTip = "No built-in logic. Succeeds and fires the device DIVE Action Event."))
@@ -227,6 +179,11 @@ class DIVERUNTIME_API UDIVEPolarDriveAction : public UDIVEContinuousDeviceAction
 	GENERATED_BODY()
 
   public:
+	FVector2D GetScreenDragDirection() const
+	{
+		return bMappingChosen && bUseScreenDrag ? ScreenDragDirection : FVector2D::ZeroVector;
+	}
+
 	UPROPERTY(
 	    EditAnywhere, BlueprintReadWrite, Category = "Drive",
 	    meta =
@@ -241,6 +198,8 @@ class DIVERUNTIME_API UDIVEPolarDriveAction : public UDIVEContinuousDeviceAction
 	virtual bool CanExecute_Implementation(const FDIVEActionContext &Context) const override;
 
   protected:
+	void InitializePointerMapping(const FDIVEInteractionUpdate &Update, UPrimitiveComponent *Target);
+
 	virtual bool BeginInteraction_Implementation(const FDIVEActionContext &Context) override;
 
   public:
@@ -293,6 +252,10 @@ class DIVERUNTIME_API UDIVEPolarDriveAction : public UDIVEContinuousDeviceAction
 	FVector PlaneBasisV = FVector::ZeroVector;
 	FVector PreviousPlaneVector = FVector::ZeroVector;
 	bool bAwaitingPolarSeed = false;
+	FVector GrabRadius = FVector::ZeroVector;
+	FVector2D ScreenDragDirection = FVector2D::ZeroVector;
+	bool bUseScreenDrag = false;
+	bool bMappingChosen = false;
 };
 
 /** Polar gesture around the picked primitive's rim; edge-on falls back to DegreesPerPixel. */
@@ -301,7 +264,7 @@ UCLASS(
     meta =
         (DisplayName = "DIVE Rotary Drive Action",
          ToolTip =
-             "Drag around the rim to rotate the picked primitive around Axis. Begin isolates a child on a simulating device (unweld, Query Only) without disabling parent physics. Engine cylinder is Z-up: Axis Z is spin-in-place."))
+             "Drag around the rim to rotate the picked primitive around Axis. Requires a movable kinematic child with query collision and no auto-weld. Engine cylinder is Z-up: Axis Z is spin-in-place."))
 class DIVERUNTIME_API UDIVERotaryDriveAction : public UDIVEPolarDriveAction
 {
 	GENERATED_BODY()
@@ -397,7 +360,7 @@ UCLASS(
     meta =
         (DisplayName = "DIVE Threaded Drive Action",
          ToolTip =
-             "Drag around the rim to unscrew the picked primitive around Axis. Begin isolates a child on a simulating device the same way Rotary does. On complete: detach per Disposition (default Release = Simulate Physics)."))
+             "Drag around the rim to unscrew the picked primitive around Axis. Requires a movable kinematic child with query collision and no auto-weld. On complete: detach per Disposition (default Release = Simulate Physics)."))
 class DIVERUNTIME_API UDIVEThreadedDriveAction : public UDIVEPolarDriveAction
 {
 	GENERATED_BODY()
@@ -484,12 +447,17 @@ UCLASS(
     meta =
         (DisplayName = "DIVE Linear Drive Action",
          ToolTip =
-             "Drag along the rail to slide the picked primitive along Axis. Begin isolates a child on a simulating device the same way Rotary does. Pointer maps 1:1 onto axis centimetres; edge-on falls back to CmPerPixel."))
+             "Drag along the rail to slide the picked primitive along Axis. Requires a movable kinematic child with query collision and no auto-weld. Pointer maps 1:1 onto axis centimetres; edge-on falls back to CmPerPixel."))
 class DIVERUNTIME_API UDIVELinearDriveAction : public UDIVEContinuousDeviceAction
 {
 	GENERATED_BODY()
 
   public:
+	FVector2D GetScreenDragDirection() const
+	{
+		return bMappingChosen && bUseScreenDrag ? ScreenDragDirection : FVector2D::ZeroVector;
+	}
+
 	UDIVELinearDriveAction();
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Drive",
@@ -557,6 +525,8 @@ class DIVERUNTIME_API UDIVELinearDriveAction : public UDIVEContinuousDeviceActio
 	virtual bool CanExecute_Implementation(const FDIVEActionContext &Context) const override;
 
   protected:
+	void InitializePointerMapping(const FDIVEInteractionUpdate &Update, UPrimitiveComponent *Target);
+
 	virtual bool BeginInteraction_Implementation(const FDIVEActionContext &Context) override;
 
   public:
@@ -598,4 +568,7 @@ class DIVERUNTIME_API UDIVELinearDriveAction : public UDIVEContinuousDeviceActio
 	float PreviousParameterCm = 0.f;
 	bool bHasPreviousParameter = false;
 	bool bAwaitingLinearSeed = false;
+	FVector2D ScreenDragDirection = FVector2D::ZeroVector;
+	bool bUseScreenDrag = false;
+	bool bMappingChosen = false;
 };

@@ -175,7 +175,7 @@ def run(output, label, command, additional_inputs=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["prepare", "sync", "sync-fixture", "configure", "build", "test", "package", "smoke", "editor-smoke", "clean"])
+    parser.add_argument("operation", choices=["prepare", "sync", "sync-fixture", "configure", "build", "test", "editor-test", "package", "smoke", "editor-smoke", "clean"])
     parser.add_argument("--engine", type=Path, default=Path("F:/Unreal Engine/UE_5.8"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--variant", choices=["on", "off", "absent"])
@@ -191,6 +191,17 @@ def main():
     if not output.is_relative_to(allowed) or output == allowed:
         raise SystemExit("--output must be a child of F:/repositories/DIVE-validation")
     project = output / "Host" / "DIVEAcceptanceHost.uproject"
+    # UE 5.9 moved GPU particle CVars out of Engine into CascadeVertexFactories.
+    # RendererSettings still imports them during cook. This minimal host disables
+    # default engine plugins, so explicitly load the engine provider when present.
+    if project.is_file() and args.operation != "clean":
+        descriptor = json.loads(project.read_text(encoding="utf-8"))
+        plugins = [p for p in descriptor["Plugins"] if p["Name"] != "Cascade"]
+        if (args.engine / "Engine/Plugins/FX/Cascade/Cascade.uplugin").is_file():
+            plugins.append({"Name": "Cascade", "Enabled": True})
+        if descriptor["Plugins"] != plugins:
+            descriptor["Plugins"] = plugins
+            write_json(project, descriptor)
     recorded = json.loads((output / "inputs.json").read_text(encoding="utf-8")) if (output / "inputs.json").exists() else {}
     args.variant = args.variant or recorded.get("variant", "on")
     if args.operation not in {"prepare", "configure", "clean"} and args.variant != recorded.get("variant"):
@@ -243,12 +254,12 @@ def main():
             raise SystemExit("Native inputs changed during build")
         if not args.game:
             write_json(output / "editor-build.json", {"native_inputs": before, "binaries": editor_binaries(output / "Host")})
-    elif args.operation == "test":
+    elif args.operation in {"test", "editor-test"}:
         require_editor_build(output)
         report_path = output / "Reports" / (time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + args.prefix.replace(".", "-"))
         run(output, "automation", [str(args.engine / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe"), str(project),
-            "/Engine/Maps/Entry", "-game", "-RenderOffscreen", f"-ResX={args.resx}", f"-ResY={args.resy}", "-ForceRes", "-windowed",
-            "-unattended", "-nosplash", "-nop4", "-nosound", "-DIVEAcceptanceGenerate", f"-ExecCmds=Automation RunTests {args.prefix}",
+            "/Engine/Maps/Entry", *(["-game"] if args.operation == "test" else []), "-RenderOffscreen", f"-ResX={args.resx}", f"-ResY={args.resy}", "-ForceRes", "-windowed",
+            "-unattended", "-nosplash", "-nop4", "-nosound", "-DIVEAcceptanceGenerate", f"-ExecCmds=r.SSGI.Quality 0,Automation RunTests {args.prefix}",
             "-TestExit=Automation Test Queue Empty", f"-ReportExportPath={report_path}",
             f"-abslog={output / 'editor.log'}", f"-DIVEBenchmarkOutput={output / 'workload.json'}", f"-DIVEAcceptanceScreenshot={report_path / 'ui.png'}", f"-DIVEAcceptanceScale={args.dpi}"])
         if not (report_path / "index.json").exists():

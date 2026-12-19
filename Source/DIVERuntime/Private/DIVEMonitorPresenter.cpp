@@ -8,6 +8,9 @@
 #include "UI/DIVESessionChromeWidget.h"
 #include "UI/DIVEValueReadoutWidget.h"
 #include "Widgets/Layout/Anchors.h"
+#include "Engine/LocalPlayer.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
 void UDIVEMonitorPresenter::ShowSessionChrome()
 {
 	auto *Root = GetTypedOuter<UDIVEPlayerComponent>();
@@ -40,6 +43,7 @@ void UDIVEMonitorPresenter::ShowSessionChrome()
 		return;
 	}
 
+	SessionChromeWidget->SetPlayerOwner(Root);
 	SessionChromeWidget->SetFeedback(FText::GetEmpty());
 	SessionChromeWidget->SetStyle(Root->ChromeStyle);
 	SessionChromeWidget->SetInteractionMode(Subsystem->GetInteractionMode());
@@ -51,7 +55,7 @@ void UDIVEMonitorPresenter::ShowSessionChrome()
 
 	SessionChromeWidget->SetAnchorsInViewport(FAnchors(0.f, 0.f, 1.f, 1.f));
 	SessionChromeWidget->SetAlignmentInViewport(FVector2D::ZeroVector);
-	SessionChromeWidget->SetVisibility(ESlateVisibility::HitTestInvisible);
+	SessionChromeWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }
 
 void UDIVEMonitorPresenter::ShowOutliner()
@@ -194,6 +198,14 @@ void UDIVEMonitorPresenter::ShowContextMenu()
 	}
 
 	const bool AlreadyOpen = ContextMenuWidget->IsInViewport();
+	if (!AlreadyOpen && FSlateApplication::IsInitialized())
+		if (auto *Local = PlayerController->GetLocalPlayer())
+			if (auto User = Local->GetSlateUser())
+			{
+				MenuFocusUser = User->GetUserIndex();
+				PreMenuFocus = FSlateApplication::Get().GetUserFocusedWidget(MenuFocusUser);
+			}
+
 	ContextMenuWidget->SetStyle(Root->MenuStyle);
 	ContextMenuWidget->SetEntries(Subsystem->GetContextMenuEntries());
 	ContextMenuWidget->SetScreenPosition(Subsystem->GetContextMenuScreenPosition());
@@ -207,16 +219,27 @@ void UDIVEMonitorPresenter::ShowContextMenu()
 	ContextMenuWidget->SetAlignmentInViewport(FVector2D::ZeroVector);
 	ContextMenuWidget->SetVisibility(ESlateVisibility::Visible);
 	if (!AlreadyOpen)
-		ContextMenuWidget->SetUserFocus(PlayerController);
+		ContextMenuWidget->FocusInitialEntry();
 }
 
 void UDIVEMonitorPresenter::HideContextMenu()
 {
 	if (ContextMenuWidget)
 	{
+		auto *PC = ContextMenuWidget->GetOwningPlayer();
+		const bool OwnedFocus =
+		    PC && (ContextMenuWidget->HasUserFocus(PC) || ContextMenuWidget->HasUserFocusedDescendants(PC));
 		ContextMenuWidget->RemoveFromParent();
 		ContextMenuWidget->SetVisibility(ESlateVisibility::Collapsed);
+		if (OwnedFocus && !bInputLeaseRevoked && FSlateApplication::IsInitialized())
+		{
+			if (auto Previous = PreMenuFocus.Pin())
+				FSlateApplication::Get().SetUserFocus(MenuFocusUser, Previous);
+			else
+				FSlateApplication::Get().SetUserFocusToGameViewport(MenuFocusUser);
+		}
 	}
+	PreMenuFocus.Reset();
 }
 
 void UDIVEMonitorPresenter::CapturePreSessionInputState(APlayerController *PlayerController)

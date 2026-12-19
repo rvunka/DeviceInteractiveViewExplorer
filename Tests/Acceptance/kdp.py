@@ -12,31 +12,40 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=["build", "test", "pie", "audit", "cook"])
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--project-root", type=Path, default=PLUGIN.parent.parent)
     parser.add_argument("--engine", type=Path, default=Path("F:/Unreal Engine/UE_5.8"))
+    parser.add_argument("--prefix", help="Override the runtime/PIE automation prefix for focused reproduction")
     args = parser.parse_args()
     output = args.output.resolve()
     allowed = Path("F:/repositories/DIVE-validation").resolve()
     if output == allowed or not output.is_relative_to(allowed) or not (output / "inputs.json").is_file():
         raise SystemExit("Use an owned acceptance run below F:/repositories/DIVE-validation")
-    kdp = PLUGIN.parent.parent
+    kdp = args.project_root.resolve()
+    if kdp not in {PLUGIN.parent.parent.resolve(), Path("F:/Unreal Engine/Projects/KDP 5.9").resolve()}:
+        raise SystemExit("Expected the canonical KDP or its explicit KDP 5.9 migration copy")
+    dive = kdp / "Plugins" / PLUGIN.name
     project = kdp / "KDP.uproject"
+    tag = "kdp59" if kdp.name == "KDP 5.9" else "kdp58"
     def selected_inputs():
-        return {"DIVE": inputs(PLUGIN / "Source"), "project_source": inputs(kdp / "Source"),
-                "project_config": inputs(kdp / "Config"), "project_content": inputs(kdp / "Content/Project"),
-                "GRIP": inputs(PLUGIN.parent / "GraspRigidbodyInertialPhysics/Source"),
-                "SharedPluginUtils": inputs(PLUGIN.parent / "SharedPluginUtils/Source")}
+        return {"DIVE": inputs(dive / "Source"), "project_source": inputs(kdp / "Source"),
+                "project_config": inputs(kdp / "Config"),
+                "project_content": {root + "/" + name: digest
+                                    for root in ("Project", "__ExternalActors__/Project", "__ExternalObjects__/Project")
+                                    for name, digest in inputs(kdp / "Content" / root).items()},
+                "GRIP": inputs(dive.parent / "GraspRigidbodyInertialPhysics/Source"),
+                "SharedPluginUtils": inputs(dive.parent / "SharedPluginUtils/Source")}
     def binary_inputs():
         files = list((kdp / "Binaries/Win64").glob("*.dll"))
         files += list((kdp / "Plugins").glob("*/Binaries/Win64/UnrealEditor-*.dll"))
         return {p.relative_to(kdp).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}
     selected = selected_inputs()
-    built = output / "kdp-built-inputs.json"
+    built = output / (tag + "-built-inputs.json")
     if args.operation == "build":
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
         archive = output / ("kdp-source-" + stamp + ".zip")
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as target:
-            source_roots = {"DIVE": PLUGIN / "Source", "GRIP": PLUGIN.parent / "GraspRigidbodyInertialPhysics/Source",
-                            "SharedPluginUtils": PLUGIN.parent / "SharedPluginUtils/Source",
+            source_roots = {"DIVE": dive / "Source", "GRIP": dive.parent / "GraspRigidbodyInertialPhysics/Source",
+                            "SharedPluginUtils": dive.parent / "SharedPluginUtils/Source",
                             "project_source": kdp / "Source", "project_config": kdp / "Config"}
             for name, source in source_roots.items():
                 for relative, expected in selected[name].items():
@@ -67,7 +76,7 @@ def main():
                    str(args.engine / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll"),
                    "KDPEditor", "Win64", "Development", f"-Project={project}", "-NoUBA", "-NoHotReloadFromIDE", "-NoUBTMakefiles", "-WaitMutex"]
     elif args.operation in {"test", "pie"}:
-        prefix = "DIVEProject.EditorPIE" if args.operation == "pie" else "DIVE.+DIVEProject.MigratedPlayerWiring"
+        prefix = args.prefix or ("DIVEProject.EditorPIE" if args.operation == "pie" else "DIVE.+DIVEProject.MigratedPlayerWiring")
         report = output / "Reports" / ("KDP-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + args.operation)
         command = common + (["/Engine/Maps/Entry", "-game"] if args.operation == "test" else ["/Engine/Maps/Entry"])
         command += [f"-ExecCmds=r.SSGI.Quality 0,Automation RunTests {prefix}", "-TestExit=Automation Test Queue Empty",
@@ -90,11 +99,28 @@ def main():
                "scope": "Build: source invariant. Runtime: pinned binaries, DIVE source and project inputs invariant; later uncompiled dependency edits are not certified."})
     if not unchanged:
         raise SystemExit("Inputs relevant to this operation changed; repeat from a stable pinned build.")
+    if args.operation == "audit":
+        audit = json.loads((output / "kdp-content-audit.json").read_text(encoding="utf-8-sig"))
+        pawn = [row for row in audit.get("packages", []) if row.get("package") == "/Game/Project/Blueprints/BP_SimpleCameraCharacter"]
+        if len(pawn) != 1:
+            raise SystemExit("Project Pawn is missing from the content audit")
+        def links(function):
+            return [link for call in pawn[0].get("calls", []) if call.get("function") == function
+                    for pin in call.get("pins", []) if pin.get("name") == "execute" for link in pin.get("links", [])]
+        released, canceled = links("HandlePrimaryActionReleased"), links("HandlePrimaryActionCanceled")
+        wiring = {"project": str(project), "canceled_to_cancel": any(p.endswith(":Canceled") for p in canceled),
+                  "completed_to_release": any(p.endswith(":Completed") for p in released),
+                  "no_canceled_commit": not any(p.endswith(":Canceled") for p in released)}
+        write_json(output / (tag + "-primary-input-wiring.json"), wiring)
+        write_json(output / (tag + "-content-audit.json"), audit)
+        if not all(wiring[k] for k in ("canceled_to_cancel", "completed_to_release", "no_canceled_commit")):
+            raise SystemExit("Primary input wiring does not separate Completed commit from Canceled rollback")
     if args.operation in {"test", "pie"}:
         data = json.loads((report / "index.json").read_text(encoding="utf-8-sig"))
         if data.get("failed", 0) or data.get("notRun", 0) or not data.get("tests"):
             raise SystemExit("KDP report failed/notRun/empty")
         write_json(output / ("last-kdp-" + args.operation + ".json"), {"report": str(report / "index.json"), "tests": len(data["tests"])})
+        write_json(output / ("last-" + tag + "-" + args.operation + ".json"), {"report": str(report / "index.json"), "tests": len(data["tests"])})
 
 
 if __name__ == "__main__":

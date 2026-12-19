@@ -160,6 +160,48 @@ void UDIVEContextMenuWidget::NativeOnInitialized()
 	}
 }
 
+void UDIVEContextMenuWidget::FocusInitialEntry()
+{
+	for (const auto &Entry : ActionButtons)
+		if (auto *Button = Entry.Get(); Button && Button->GetIsEnabled())
+		{
+			Button->SetUserFocus(GetOwningPlayer());
+			EntryScroll->ScrollWidgetIntoView(Button, false, EDescendantScrollDestination::IntoView);
+			return;
+		}
+	SetUserFocus(GetOwningPlayer());
+}
+FReply UDIVEContextMenuWidget::NativeOnPreviewKeyDown(const FGeometry &Geometry, const FKeyEvent &Event)
+{
+	const FKey Key = Event.GetKey();
+	if (Key == EKeys::Escape)
+	{
+		OnDismissed.Broadcast();
+		return FReply::Handled();
+	}
+	if (Key == EKeys::Up || Key == EKeys::Down || Key == EKeys::Tab || Key == EKeys::Home || Key == EKeys::End)
+	{
+		const int32 Count = ActionButtons.Num();
+		int32 Current = INDEX_NONE;
+		for (int32 I = 0; I < Count; ++I)
+			if (ActionButtons[I] && ActionButtons[I]->HasUserFocus(GetOwningPlayer()))
+				Current = I;
+		const int32 Step =
+		    (Key == EKeys::Up || (Key == EKeys::Tab && Event.IsShiftDown()) || Key == EKeys::End) ? -1 : 1;
+		if (Key == EKeys::Home || Key == EKeys::End)
+			Current = INDEX_NONE;
+		int32 Next = Current == INDEX_NONE ? (Step > 0 ? 0 : Count - 1) : (Current + Step + Count) % Count;
+		for (int32 Attempt = 0; Attempt < Count; ++Attempt, Next = (Next + Step + Count) % Count)
+			if (auto *Button = ActionButtons[Next].Get(); Button && Button->GetIsEnabled())
+			{
+				EntryScroll->ScrollWidgetIntoView(Button, false, EDescendantScrollDestination::IntoView);
+				return FReply::Handled().SetUserFocus(Button->TakeWidget());
+			}
+		return FReply::Handled();
+	}
+	return Super::NativeOnPreviewKeyDown(Geometry, Event);
+}
+
 FReply UDIVEContextMenuWidget::NativeOnKeyDown(const FGeometry &InGeometry, const FKeyEvent &InKeyEvent)
 {
 	if (InKeyEvent.GetKey() == EKeys::Escape)
@@ -435,6 +477,7 @@ void UDIVEContextMenuWidget::AddActionRow(const FDIVEContextMenuEntry &Entry, co
 
 	UDIVEContextMenuActionButton *RowButton =
 	    WidgetTree->ConstructWidget<UDIVEContextMenuActionButton>(UDIVEContextMenuActionButton::StaticClass());
+	ActionButtons.Add(RowButton);
 	RowButton->SetStyle(RowButtonStyle);
 	RowButton->SetIsEnabled(Entry.bEnabled);
 	RowButton->Action = Entry.Action;
@@ -497,6 +540,7 @@ void UDIVEContextMenuWidget::RebuildList()
 
 	EntryList->ClearChildren();
 	ReasonLabels.Reset();
+	ActionButtons.Reset();
 
 	const FSlateFontInfo RowFont = ResolveRowFont();
 	const FButtonStyle RowButtonStyle = MakeRowButtonStyle(CachedStyle);

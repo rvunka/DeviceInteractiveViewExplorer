@@ -109,6 +109,9 @@ No-GRIP generated code/imports не содержат GRIP references; Physical �
 Fake pawn-drive test не закрывает эту интеграцию.
 
 Проверенный API: PrepareDrive/BeginDrive/UpdateDrive/EndDrive и TransferDrive.
-Старые IDIVEPawnPhysicalDrive entry points сохраняются forwarding adapters до миграции
-Content в пакете 5; новые hosts используют opaque handles. Полная optional/cook/packaged/
+Player использует только typed BeginPhysicalDrive/EndPhysicalDrive и явно назначенный
+provider; bool forwarding и поиск произвольного implementor удалены. IDIVEPawnPhysicalDrive
+остаётся внутренним reflected SPI provider, а не интерфейсом Player/Pawn. Root удерживает provider активного drive и его handle до terminal result; повторный
+Begin отказывает Busy без потери владения. Изменение настроенного provider не
+перенаправляет Update/End уже начатого drive. Hosts используют opaque handles. Полная optional/cook/packaged/
 VR приёмка выше остаётся требованием, а не утверждением о всех пользовательских assets.

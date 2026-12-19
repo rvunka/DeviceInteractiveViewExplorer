@@ -692,7 +692,8 @@ FDIVEOutlinerRow MakePrimitiveRow(UPrimitiveComponent *Primitive, const int32 In
 	FDIVEOutlinerRow Row;
 	Row.Kind = EDIVEOutlinerRowKind::Primitive;
 	Row.Primitive = Primitive;
-	Row.DisplayName = FText::FromName(Primitive ? Primitive->GetFName() : NAME_None);
+	Row.DisplayName = Inspectable ? Inspectable->ResolvePresentationName(Primitive ? Primitive->GetFName() : NAME_None)
+	                              : FText::FromName(Primitive ? Primitive->GetFName() : NAME_None);
 	Row.Indent = Indent;
 	Row.bStashed = IsStashedPrimitive(Primitive);
 
@@ -737,7 +738,7 @@ bool RefreshOutlinerRow(const UDIVEInspectableComponent *Inspectable, FDIVEOutli
 	if (!Part.Root.IsValid())
 		return false;
 	Row.Primitive = Part.Root.Get();
-	Row.DisplayName = FText::FromName(Part.Root->GetFName());
+	Row.DisplayName = Inspectable->ResolvePresentationName(Part.Root->GetFName());
 	Row.bStashed = IsStashedPrimitive(Part.Root.Get());
 	Row.Status =
 	    State->IsPartSeated(Part.Root.Get()) ? EDIVEOutlinerPartStatus::Seated : EDIVEOutlinerPartStatus::Demounted;
@@ -777,7 +778,7 @@ void BuildOutlinerRows(const UDIVEInspectableComponent *Inspectable, AActor *Dev
 				FDIVEOutlinerRow Row;
 				Row.PartId = Part.Id;
 				Row.Primitive = Part.Root.Get();
-				Row.DisplayName = FText::FromName(Part.Root->GetFName());
+				Row.DisplayName = Inspectable->ResolvePresentationName(Part.Root->GetFName());
 				Row.Indent = Indent;
 				Row.bStashed = IsStashedPrimitive(Part.Root.Get());
 				Row.Status = IsSeated(Part) ? EDIVEOutlinerPartStatus::Seated : EDIVEOutlinerPartStatus::Demounted;

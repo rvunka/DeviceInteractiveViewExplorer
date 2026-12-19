@@ -47,6 +47,24 @@ UDIVEInspectableComponent::UDIVEInspectableComponent()
 	PrimaryComponentTick.bCanEverTick = false;
 }
 
+FText UDIVEInspectableComponent::ResolvePresentationName(FName ComponentName) const
+{
+	if (!ComponentName.IsNone())
+	{
+		if (const FText *Label = ComponentDisplayNames.Find(ComponentName); Label && !Label->IsEmpty())
+			return *Label;
+		return FText::FromString(FName::NameToDisplayString(ComponentName.ToString(), false));
+	}
+	if (!DeviceDisplayName.IsEmpty())
+		return DeviceDisplayName;
+	if (!GetOwner())
+		return NSLOCTEXT("DIVE", "DeviceFallbackName", "Устройство");
+	FString ClassName = GetOwner()->GetClass()->GetName();
+	ClassName.RemoveFromStart(TEXT("BP_"));
+	ClassName.RemoveFromEnd(TEXT("_C"));
+	return FText::FromString(FName::NameToDisplayString(ClassName, false));
+}
+
 UDIVEDeviceRuntimeState *UDIVEInspectableComponent::GetRuntimeState() const
 {
 	check(IsInGameThread());
@@ -149,11 +167,6 @@ void UDIVEInspectableComponent::SeedDefaultBindingsIfNeeded()
 }
 
 #if WITH_EDITOR
-void UDIVEInspectableComponent::AddAdminDefaultBindings()
-{
-	// Serialized callable alias only. Explicit debug tooling lives in RuntimeDev.
-}
-
 void UDIVEInspectableComponent::PostEditChangeProperty(FPropertyChangedEvent &PropertyChangedEvent)
 {
 	Super::PostEditChangeProperty(PropertyChangedEvent);
@@ -271,9 +284,9 @@ void UDIVEInspectableComponent::RebuildInstancedCatalogBindings()
 	if (ActionExecutor)
 		ActionExecutor->InvalidateDefinitions();
 
-	if (UDIVEContinuousDeviceAction *Active = ContinuousSlot.ActiveAction.Get())
+	if (auto *Execution = GetActiveActionExecution())
 	{
-		if (IsInstancedCatalogAction(Active))
+		if (IsInstancedCatalogAction(Execution->GetAction()))
 		{
 			EndActiveInteraction(false);
 		}
@@ -332,43 +345,15 @@ void UDIVEInspectableComponent::RebuildInstancedCatalogBindings()
 	}
 }
 
-bool UDIVEInspectableComponent::RequestSession()
-{
-	FDIVESessionParams Params;
-	Params.InitialFocusId = DefaultStartFocusId;
-	return RequestSessionWithParams(Params);
-}
-
-bool UDIVEInspectableComponent::TryRequestSessionFromActionId(FName ActionId)
-{
-	if (ActionId != DIVE::kActionOpenDIVE)
-	{
-		return false;
-	}
-
-	return RequestSession();
-}
-
-bool UDIVEInspectableComponent::RequestSessionWithParams(const FDIVESessionParams &Params)
-{
-	if (bDeviceRegistrationChanging)
-		return false;
-	UWorld *World = GetWorld();
-	if (!GetOwner() || !World)
-	{
-		return false;
-	}
-
-	UDIVEMonitorSession *Subsystem = UDIVEMonitorSession::ForUniqueLocalPlayer(World);
-	return Subsystem ? Subsystem->TryBeginSession(GetOwner(), this, Params) : false;
-}
-
 bool UDIVEInspectableComponent::RequestInspection(APlayerController *Controller, const FDIVESessionParams &Params)
 {
 	if (bDeviceRegistrationChanging || !Controller || Controller->GetWorld() != GetWorld())
 		return false;
 	auto *Session = UDIVEMonitorSession::ForController(Controller);
-	return Session && Session->RequestInspection(GetOwner(), this, Params).IsAccepted();
+	FDIVESessionParams Effective = Params;
+	if (Effective.InitialFocusId.IsNone())
+		Effective.InitialFocusId = DefaultStartFocusId;
+	return Session && Session->RequestInspection(GetOwner(), this, Effective).IsAccepted();
 }
 
 void UDIVEInspectableComponent::BuildSemanticRegistry() const
@@ -1128,8 +1113,12 @@ UDIVEDeviceAction *UDIVEInspectableComponent::FindActionInstance(TSubclassOf<UDI
 
 bool UDIVEInspectableComponent::TryResolvePrimaryAction(const FDIVEFocusTarget &PickTarget,
                                                         UDIVEDeviceAction *&OutAction, FName &OutTargetKey,
-                                                        FName &OutBindingId, const FDIVEActionHostHandle &Host) const
+                                                        FName &OutBindingId, const FDIVEActionHostHandle &Host,
+                                                        EDIVEActionReason *OutReason) const
 {
+	if (OutReason)
+		*OutReason = EDIVEActionReason::InvalidAction;
+	bool bHasRefusal = false;
 	OutAction = nullptr;
 	OutTargetKey = NAME_None;
 	OutBindingId = NAME_None;
@@ -1162,16 +1151,23 @@ bool UDIVEInspectableComponent::TryResolvePrimaryAction(const FDIVEFocusTarget &
 
 		const FName TargetKey = ResolveTargetKeyForQuery(Binding->Targets, PickTarget);
 		FDIVEActionContext Context =
-		    MakeActionContext(PickTarget, TargetKey, FVector2D::ZeroVector, FHitResult(), Binding->BindingId);
+		    MakeHostActionContext(Host, PickTarget, TargetKey, FVector2D::ZeroVector, FHitResult(), Binding->BindingId);
 
 		const auto Prepared = GetActionExecutor()->PrepareInvocation(
 		    World,
 		    Host.IsSet() ? Host : GetActionExecutor()->RegisterHost(const_cast<UDIVEInspectableComponent *>(this)),
 		    Candidate, Context);
 		if (!Prepared.Availability.bEnabled)
+		{
+			if (!bHasRefusal && OutReason)
+				*OutReason = Prepared.Availability.Reason;
+			bHasRefusal = true;
 			continue;
+		}
 		Context = Prepared.GetResolvedContext();
 
+		if (OutReason)
+			*OutReason = EDIVEActionReason::None;
 		OutAction = Candidate;
 		OutTargetKey = Context.TargetKey;
 		OutBindingId = Binding->BindingId;
@@ -1198,23 +1194,14 @@ FDIVEActionContext UDIVEInspectableComponent::MakeActionContext(const FDIVEFocus
 	Context.ScreenPosition = ScreenPosition;
 	Context.PickHit = PickHit;
 
+	Context.bHasViewSample = bOverrideView;
 	if (bOverrideView)
 	{
 		Context.ViewLocation = ViewLocation;
 		Context.ViewRotation = ViewRotation;
 	}
-	else if (UWorld *World = GetWorld())
-	{
-		if (const UDIVEMonitorSession *Session = UDIVEMonitorSession::ForUniqueLocalPlayer(World))
-		{
-			if (const ADIVECameraRig *CameraRig = Session->GetActiveCameraRig())
-			{
-				Context.ViewLocation = CameraRig->GetActorLocation();
-				Context.ViewRotation = CameraRig->GetActorRotation();
-			}
-		}
-	}
 
+	Context.PickRayDir = Context.ViewRotation.Vector();
 	if (PickHit.bBlockingHit || !PickHit.TraceStart.Equals(PickHit.TraceEnd))
 	{
 		Context.PickRayDir = (PickHit.TraceEnd - PickHit.TraceStart).GetSafeNormal();
@@ -1227,46 +1214,72 @@ FDIVEActionContext UDIVEInspectableComponent::MakeActionContext(const FDIVEFocus
 	return Context;
 }
 
+FDIVEActionContext UDIVEInspectableComponent::MakeHostActionContext(const FDIVEActionHostHandle &Host,
+                                                                    const FDIVEFocusTarget &PickTarget, FName TargetKey,
+                                                                    const FVector2D &ScreenPosition,
+                                                                    const FHitResult &PickHit, FName BindingId) const
+{
+	const auto *Session = Cast<UDIVEMonitorSession>(Host.Owner.Get());
+	const auto *Rig = Session && Session->IsSessionActive() && Session->GetActiveInspectable() == this
+	                      ? Session->GetActiveCameraRig()
+	                      : nullptr;
+	return MakeActionContext(PickTarget, TargetKey, ScreenPosition, PickHit, BindingId, Rig != nullptr,
+	                         Rig ? Rig->GetActorLocation() : FVector::ZeroVector,
+	                         Rig ? Rig->GetActorRotation() : FRotator::ZeroRotator);
+}
+
 bool UDIVEInspectableComponent::ExecuteAction(UDIVEDeviceAction *Action, const FDIVEActionContext &Context)
 {
-	return DIVEActionExecution::ExecuteResolvedAction(GetWorld(), this, ContinuousSlot, Action, Context);
+	if (!IsInGameThread() || !IsValid(Action) || bDispatchingHeadless)
+		return false;
+	auto *Executor = GetActionExecutor();
+	if (!Executor->IsTopologyMutationSafe())
+		return false;
+	const bool Continuous = Action->IsA<UDIVEContinuousDeviceAction>();
+	if (Continuous && HasActiveInteraction())
+		return false;
+	const auto Host = Executor->RegisterHost(this);
+	const auto Prepared = Executor->PrepareInvocation(GetWorld(), Host, Action, Context);
+	TGuardValue<bool> Dispatch(bDispatchingHeadless, true);
+	const auto Result = Executor->SubmitWithReceipt(Prepared, [&](const FDIVEActionResult &Receipt) {
+		if (Continuous)
+			HeadlessExecution = Executor->GetExecution(Host, Receipt.Handle);
+	});
+	if (HeadlessExecution.IsValid() && HeadlessExecution->IsTerminal())
+		HeadlessExecution.Reset();
+	return Result.IsAccepted();
 }
 
 void UDIVEInspectableComponent::UpdateActiveInteraction(const FDIVEInteractionUpdate &Update)
 {
-	if (!ContinuousSlot.ActiveAction.IsValid())
-	{
-		ContinuousSlot.Reset();
+	if (!IsInGameThread() || bDispatchingHeadless)
 		return;
-	}
-
-	if (!ContinuousSlot.IsActive())
+	if (auto *Execution = GetActiveActionExecution())
 	{
-		EndActiveInteraction(true);
-		return;
+		TGuardValue<bool> Dispatch(bDispatchingHeadless, true);
+		GetActionExecutor()->UpdateAction(Execution->GetHost(), Execution->GetHandle(), Update);
 	}
-
-	DIVEActionExecution::UpdateContinuousAction(GetWorld(), ContinuousSlot, Update);
-	if (ContinuousSlot.ActiveAction.IsValid() && !ContinuousSlot.ActiveAction->IsInteractionActive())
-	{
-		EndActiveInteraction(true);
-	}
+	if (HeadlessExecution.IsValid() && HeadlessExecution->IsTerminal())
+		HeadlessExecution.Reset();
 }
 
 void UDIVEInspectableComponent::EndActiveInteraction(const bool bCommit)
 {
-	if (!ContinuousSlot.ActiveAction.IsValid() && !ContinuousSlot.IsActive())
-	{
-		ContinuousSlot.Reset();
+	if (!IsInGameThread())
 		return;
+	if (auto *Execution = GetActiveActionExecution())
+	{
+		TGuardValue<bool> Dispatch(bDispatchingHeadless, true);
+		Execution->RequestEnd(bCommit);
 	}
-
-	DIVEActionExecution::EndContinuousAction(GetWorld(), this, ContinuousSlot, bCommit);
+	if (HeadlessExecution.IsValid() && HeadlessExecution->IsTerminal())
+		HeadlessExecution.Reset();
 }
 
 bool UDIVEInspectableComponent::HasActiveInteraction() const
 {
-	return ContinuousSlot.IsActive();
+	const auto *Execution = GetActiveActionExecution();
+	return Execution && Execution->GetPhase() != EDIVEExecutionPhase::Ending;
 }
 
 void UDIVEInspectableComponent::HandleContinuousActionValueChanged(UDIVEDeviceAction *Action,
@@ -1315,7 +1328,7 @@ void UDIVEInspectableComponent::AppendConfiguredContextMenuEntries(const FDIVEFo
 		const FName SectionId = Binding->SectionId.IsNone() ? DIVE::kSectionStandard : Binding->SectionId;
 		const FName TargetKey = ResolveTargetKeyForQuery(Binding->Targets, PickTarget);
 		const FDIVEActionContext Context =
-		    MakeActionContext(PickTarget, TargetKey, FVector2D::ZeroVector, FHitResult(), Binding->BindingId);
+		    MakeHostActionContext(Host, PickTarget, TargetKey, FVector2D::ZeroVector, FHitResult(), Binding->BindingId);
 		UWorld *ContextWorld = GetOwner() ? GetOwner()->GetWorld() : nullptr;
 
 		for (UDIVEDeviceAction *Action : Binding->Actions)
@@ -1613,7 +1626,7 @@ void UDIVEInspectableComponent::UnregisterDevice()
 			if (Device->RuntimeState)
 				Device->RuntimeState->UnregisterDevice();
 			Device->ActionExecutor = nullptr;
-			Device->ContinuousSlot.Reset();
+			Device->HeadlessExecution.Reset();
 			Device->SemanticRegistry.Nodes.Reset();
 			Device->bDeviceRegistrationChanging = false;
 		}
@@ -1681,16 +1694,4 @@ EDIVEActionReason UDIVEInspectableComponent::SetActionCatalog(UDIVEActionCatalog
 	if (ActionExecutor)
 		ActionExecutor->InvalidateDefinitions();
 	return EDIVEActionReason::None;
-}
-
-void UDIVEInspectableComponent::BumpOutlinerRevision()
-{
-
-	if (RuntimeState)
-		RuntimeState->NotifyPresentationChanged();
-}
-
-uint64 UDIVEInspectableComponent::GetPresentationRevisionForLegacy() const
-{
-	return RuntimeState ? RuntimeState->GetPresentationRevision() : 0;
 }

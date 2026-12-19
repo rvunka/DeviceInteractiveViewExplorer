@@ -1,5 +1,371 @@
 # Реализация DIVE и приведение к эталону
 
+## Полная повторная проверка текущего кода — 18.12.2026
+
+Source8b5a248 / исходный HEADc271943: выполнен новый полный прогон без resume и
+без использования старых PASS. Девять optional сборок, четыре packaged запуска,
+по83runtime/UI tests on/off/absent, по19UI tests DPI1.5/2 и2Editor tests прошли.
+Обе KDP UE5.8/5.9: build,80runtime tests, audit9packages/0errors, Pawn PIE1 прошли;
+cook карты KDP5.9 успешен. Fail/NotRun отсутствуют; MESS Hand warnings проектных
+fixtures и предупреждения cook остаются в свежих логах, не скрываются.
+Source зафиксирован manifest и сверен после полного прогона. Ручная UX/VR-приёмка
+остаётся открытой. Предыдущие ограничения объёма проверки ниже — история срезов.
+Evidence: F:/repositories/DIVE-validation/2026-12-18-full-current/final-summary.json,
+compact-evidence.zip. Budget20GiB/compact1GiB, хранение до01.01.2027.
+
+
+## Финальная гигиена перед публикацией — 18.12.2026
+
+Source8b5a248: CachedStyle меню стал UPROPERTY(Transient), чтобы GC удерживал custom
+RowFont даже до создания строк. MenuStyleFontLifetime проверяет удержание и освобождение.
+Удалены неиспользуемые Runtime/Public Utils/DIVEPlayerQuery.h и Runtime/Private cpp;
+три smoke-consumers используют GetSessionController уже выбранной сессии. Удалён
+пустой include из MonitorSession. Поиск callers выполнен по Source всех плагинов KDP;
+GRIP/ACTS/MESS не редактировались. Остальные legacy adapters имеют активных consumers.
+
+Проверки последнего Source: обе KDP UE5.8/5.9 build, по80runtime/UI tests,
+по9packages/0errors audit и реальный Pawn PIE1; cook KDP5.9 —0errors.
+Project warnings — MESS Hand. Последний cook содержит34строки предупреждений:
+28строк о14старых Marketplace PoseAsset (повторный вывод) и6строк AsyncIoDelete о
+двух временных каталогах (также повторный вывод). KDP-Cooked после архивации удалён;
+проверено отсутствие этих каталогов. Ошибок cook нет.
+Полная optional/packaged/DPI matrix ниже относится к11e7dd9; заново на GC cleanup
+не запускалась. Новое поведение проверено runtime-тестом и cook, не переносом старого PASS.
+Архив прежнего этапа повторно проверен CRC/SHA256 всех1157files;16asset backups целы.
+
+Новый output F:/repositories/DIVE-validation/2026-12-18-final-hygiene;
+общий budget20GiB/compact1GiB, хранение до01.01.2027. Прежние backups не удаляются.
+Source/Docs копии KDP5.9 синхронизируются с публикуемым Git-срезом.
+
+## Реализация U1–U5 — автоматическая приёмка завершена
+
+Проверка18.12.2026: production Source — fe0c681 (включает ownership fix11c724b),
+окончательные tests —11e7dd9, runner —519fcb6. Это предыдущий срез до финальной
+гигиены, описанной выше. На этом срезе обе копии Source совпадали с его
+final-source-inputs.json; после8b5a248 этот manifest не описывает текущий Source.
+Автоматизируемая часть U1–U5 выполнена;
+ручная приёмка удобства на моделях владельца и физического VR открыта.
+
+<a id="реализация-u1u5--в-работе"></a>
+
+- Rotary/Threaded/Linear фиксируют модель жеста по исходному grab context; у ray-only
+  headless без pick — по первому кадру без bHasViewSample. MakeActionContext с bOverrideView и
+  MakeHostActionContext выставляют признак корректного view. У бокового вращения используется экранная
+  касательная точки захвата. Полярная/линейная проекция при вырождении перебазируется
+  без смены gain/sign. Ray переводится в parent frame с scale; неположительный scale
+  всей цепочки отказывается, включая две компенсирующие друг друга зеркальности.
+- FDIVEInteractionUpdate.bHasScreenSample различает measured ScreenDelta=0 и ray-only
+  ввод. Неподвижная мышь не приводит control в движение из-за камеры/родителя;
+  ray-only транспорт сохраняется. После потери screen sample курсор перебазируется.
+- Runtime slot API, disabled Simulate/Delete classes, пустые Admin entry points,
+  implicit-controller RequestSession aliases и int32 Outliner revision wrapper удалены.
+  Monitor/headless используют один typed executor. SubmitWithReceipt даёт handle
+  до hooks; queued strategy остаётся nullptr до Start.
+- Player не реализует backend-интерфейс и не ищет произвольный implementor на Pawn.
+  Monitor Physical Begin/End типизированы. Root сохраняет handle при отказе повторного Begin,
+  удерживает активный provider до End независимо от изменения конфигурации и не затирает
+  successor handle из End callback. Recursive Begin и Begin при shutdown отклоняются.
+  IDIVEPawnPhysicalDrive остаётся SPI явно назначенного provider. Debug actions в RuntimeDev
+  наследуют UDIVEDeviceAction напрямую. Активный dev KBM adapter обращается только к root.
+- Единственный оставленный внешний compatibility surface — read-only
+  UDIVESessionSubsystem.IsSessionActive для ACTSRuntimeDev/Utils/ACTSDiveLegacyDevQuery.cpp.
+  Остальные WorldSubsystem методы удалены; Source ACTS/GRIP/MESS не менялся.
+- Host camera context строится только по явному Host/Controller; headless view задаётся
+  явно. Отдельный regression покрывает два local player на одном устройстве.
+- Chrome: bounded owner viewport, режимы/Cancel/Exit, target/action/backend, hold/latch
+  hint, host-fed PrimaryActionHint и direction cue. Menu start перебазирует курсор и
+  возвращает ввод viewport. Feedback ограничен target/session generation и8секундами,
+  очищается новым действием/сменой режима. Outliner имеет empty state/reset и live fonts.
+- Menu keyboard: Up/Down/Tab/Home/End, пропуск disabled, Enter/Escape и точный возврат
+  предыдущего фокуса без перехвата чужого UI/отозванного input lease. Потеря viewport
+  focus своего пользователя/деактивация приложения отменяет незавершённый жест.
+
+Serialized migration выполнена в обеих копиях их собственными UE: в каждой удалены
+14legacy exports/8disabled Admin entries в7packages. В Pawn Canceled переведён с
+Released на HandlePrimaryActionCanceled, Completed сохранён. Backup всех изменённых
+пакетов проверен SHA256; повторная загрузка даёт0изменений/0errors. Нативные старые
+stubs/мигратор удалены из production; engine-only Editor tool хранится в Tests/Migration.
+Backups LegacyBackup/LegacyBackupUE58/InputBackupUE59/InputBackupUE58 сохраняются
+до приёмки владельцем; восстановление — с совместимым Source DIVE, см. README инструмента.
+
+| Финальный gate | Результат |
+|---|---|
+| UE5.9 Editor/Game Development/Shipping, GRIP on/off/absent | 9сборок PASS |
+| Runtime/UI corpus on/off/absent | по82;0warnings/failed/notRun |
+| Development/Shipping packaged smoke on/off | 4реальных запуска PASS |
+| No-GRIP DLL imports off/absent | GRIPCore/GRIPRuntime imports отсутствуют |
+| UI 1920×1080/DPI1.5 и3840×2160/DPI2 | по18;0warnings/failed/notRun |
+| Standalone Editor SharedPipeline/PIEStartup | 2PASS;0warnings/failed/notRun |
+| KDP UE5.8 / KDP5.9 build и runtime | обе сборки; по79tests,0failed/notRun |
+| KDP UE5.8 / KDP5.9 Content Audit | по9packages/0errors; primary wiring корректна |
+| KDP UE5.8 / KDP5.9 реальный Pawn Editor PIE | по1PASS |
+| UE5.9 Map_KDP cook | PASS;0errors |
+
+Geometry regression покрывает X/Y/Z, radius0.2/1/10, near/far/front/back,
+scale1/(2,1,1),30/60/120/144Hz, обе стороны боковой плоскости и exact0.
+Moving-parent/projection regression проверяет все3controls и4частоты. Menu/Chrome/
+focus/routing проходят через реальные Slate events. В runtime/PIE KDP есть отдельный
+warning MESS Hand unresolved на тестовом Pawn без MESS Hand. Cook выдаёт28warnings
+старых Marketplace PoseAsset; ошибки отсутствуют. Это не приёмка MESS authoring.
+SSGI выключен только в процессах автоматической проверки из-за UE multi-view AO;
+Config этим не менялся. Пользовательские input/материалы/VR оцениваются вручную.
+
+Перепроверка выявила и исправила два дополнительных дефекта: повторный root Begin
+терял handle при Busy; UE5.8 UEditableTextBox::SetWidgetStyle удерживал &InStyle,
+а Outliner передавал локальную копию. Active provider теперь удерживается root,
+SearchWidgetStyle — UPROPERTY на Outliner. Оба regression проходят; engine Source
+не изменялся. Сначала UE5.8 воспроизводимо падал на font shaping, затем полный
+корпус и latent paint/click прошли. Сохранённые неуспешные diagnostics не являются PASS.
+Широкий Editor filter захватил ProjectPIESession, которому нужен проектный DefaultPawn;
+standalone gate явно выбирает SharedPipeline/PIEStartup, KDP проверяется отдельно.
+
+Source GRIP/ACTS/MESS этим проходом не менялся. Read-only IsSessionActive World adapter
+остаётся действующим query для ACTSRuntimeDev согласно ARCHITECTURE §5; state/input/
+camera в нём нет. Активный dev KBM adapter соответствует контракту RuntimeDev и не
+является мёртвым кодом. Устаревшие dispatch/aliases/stubs удалены.
+
+Результаты: F:/repositories/DIVE-validation/2026-12-17-u1-u5/final-summary.json;
+final-source-inputs.json, per-project build pins и timestamped receipts определяют
+точный Source/dependency/binary snapshot. Инструменты находятся в Git, outputs — вне Git.
+Общий budget20GiB, compact1GiB; хранение до31.12.2026, backups — до приёмки владельцем.
+После CRC/SHA256 проверки compact archive временные hosts/packages/cook удаляются.
+Подробный сценарий ручной приёмки — TESTING.md. Весь эталон до неё не закрыт.
+
+## Аудит UX и legacy — 17.12.2026
+
+Проверены исходники жестов, monitor input, pick/world widgets, menu/outliner/readout/
+chrome и legacy entry points. Основа Source — `650b749`, docs HEAD `0948913`;
+Quickstart содержит локальные правки. Source Core/Runtime/Bridge не менялся этим аудитом.
+KDP5.9 сравнивается с основной копией отдельно; прежние UE5.9 PASS относятся к их
+зафиксированному набору, не являются новой UX-приёмкой. Физический VR не проверялся.
+
+**Вывод:** функциональная основа есть — поиск/фильтр/виртуализация, меню с отказами,
+ограничения menu/outliner/readout по viewport, owner-local session и typed executor.
+Называть UI эталонно предсказуемым нельзя: геометрия мышиного жеста и пользовательская
+обратная связь имеют обязательные к исправлению пробелы. Прошлые tests проверяют
+основные paths, но не доказывают качество боковых ракурсов/масштабов и полного
+keyboard/input routing. Оценка визуального удобства на пользовательских устройствах
+без новой ручной приёмки не выставлялась.
+
+### Подтверждённые геометрические дефекты — приоритет P1
+
+1. **Rotary/Threaded у боковой плоскости.** DIVEDriveMapping.cpp:149 и
+   DIVEBuiltInActions.cpp:710 пересекают ray с плоскостью вращения, отвергая только
+   |dot(ray,axis)|<1e-4. Почти касательное пересечение уже далеко за пределами
+   устойчивого экранного управления; гистерезиса/проверки screen conditioning нет.
+   Потеря hit каждый раз включает MapScreenDeltaToAxisAngle, затем сбрасывает seed.
+   Fallback не знает PickHit/radius и потому не гарантирует согласованное направление
+   поверхности под курсором. Частые reseed дополнительно теряют движение.
+2. **Единый dead radius 1cm.** DIVEBuiltInActions.cpp:661 не учитывает экранный размер
+   ручки или scale: у rim radius<1cm полярная модель вообще не применяется. Поэтому
+   маленькая и большая ручки с тем же видом имеют разное управление.
+3. **Linear при взгляде вдоль оси.** DIVEDriveMapping.cpp:45/225 и
+   DIVEBuiltInActions.cpp:1178 имеют независимые жёсткие пороги проекции; fallback
+   переключает едва видимую осевую компоненту на полную horizontal delta. Получается
+   резкая смена gain, а не только защита от деления на ноль.
+4. **Неравномерный parent scale.** InGestureFrame (:681) преобразует ViewLocation
+   через InverseTransformPosition с масштабом, а PickRayDir через NoScale. Они
+   перестают описывать один локальный ray. KinematicControlProfile.h такой scale
+   не отвергает. Требуются единая система координат/единицы travel и явная проверка
+   неподдерживаемых вырожденных/отрицательных scale, а не скрытый NoScale fallback.
+
+**Численная проверка исходного C++ (не UE runtime).**
+`python Tests/Diagnostics/drive_mapping_probe.py --output <run>` компилирует
+неизменённый DIVEDriveMapping.cpp и извлечённый без изменений ResolvePolarDeltaDegrees
+с минимальной portable math-обвязкой для identity camera. Это диагностика геометрии;
+она не проверяет UE transforms/Slate/frame timing и не заменяет regression в Engine.
+Для axisY/camera(-100,0.1,0), rim radius2cm, подъёма0.2cm polar даёт +5.7106° на
+near radius и −5.7106° на far radius. Между соответствующими лучами около0.00004rad
+(~0.04px при focal length1000px); переход за один sample даёт +174.2894°. Exact
+edge-on ray отклоняется и включает отдельный fallback. Rim radius0.283cm полностью
+в dead zone. Linear fallback для axis(1,0.010001,0) vs(1,0.009999,0) при deltaX10px
+меняется с0.100005 до10cm. Для parent scale(2,1,1) production-style transformed ray
+даёт plane hit x≈48 вместо ожидаемого−1. Это контрпримеры текущим формулам, не
+утверждение о точном размере скачка в модели владельца.
+
+### Подтверждённые пробелы UI/контракта ввода — P1/P2
+
+- **Отказ primary/Physical может быть без объяснения.** SessionPickOps возвращает
+  false ещё на TryResolvePrimaryAction; PhysicalDriveOps проверяет bool CanBegin/Begin,
+  пишет generic warning в log. Player BeginPawnPhysicalDrive отбрасывает typed
+  Result.Reason. Это обходит имеющийся OnOperationResult/Chrome feedback. Меню
+  объясняет отказ лучше, чем обычное нажатие по той же детали. Особенно заметны
+  busy/blocked/no-backend/invalid profile. Проверено по control flow, не новым UE-case.
+- **Input cancel и release имеют один entry point.** QUICKSTART направляет и Completed,
+  и Canceled в HandlePrimaryActionReleased, а RoutePrimaryActionReleased (:505)
+  выполняет EndSessionGesture(true). Отмена action input при удалении IMC может
+  зафиксировать частичный поворот/съём вместо rollback. Отзыв lease отдельно отменяет
+  сессию; он не доказывает правильность Canceled без revoke. Нужен явный Cancel.
+- **Chrome не ограничен player viewport.** DIVESessionChromeWidget строит AutoSize
+  top-right panel, wrap=320, без bounds/scroll/live viewport адаптации. Длинные hints
+  и feedback в узком split viewport могут выйти влево/вниз. Остальные три панели
+  уже bounded; их PASS не покрывает весь chrome в малом viewport.
+- **Окно режима не даёт прямых UI-команд.** Chrome HitTestInvisible, тексты hints
+  могут быть пустыми. Нет кнопки режима/выхода/отмены, названия выбранной операции,
+  визуального направления drag и различия hold vs menu-latched gesture. Это UX-пробел
+  в native UI, не missing Enhanced Input assets: ключи остаются у проекта.
+- **Фокус клавиатуры слабо проверен.** SuppressSessionInput (:945) учитывает menu и
+  cursor-over-outliner, но не text focus; Exit вообще минует suppression. Search
+  тест напрямую вызывает OnKeyDown корня, а не доставляет key через Slate с focus
+  внутри EditableTextBox/ListView. Поэтому Backspace/Tab/Enter/Escape и input conflicts
+  требуют настоящих routing cases; наблюдаемый двойной ввод здесь не объявлен фактом.
+- **Проверена и снята гипотеза о stale label при обычном ReservePart.** Хотя Outliner
+  не читает claims revision напрямую, Executor.Publish(ReservationStarted/Ended)
+  обновляет device presentation revision с full scope. Обычные reservations поэтому
+  доходят до RefreshRows. Объявлять их подтверждённым дефектом нельзя; прямые native
+  arbiter calls требуют отдельного контракта и в production consumers здесь не найдены.
+- **Live style и empty-state.** Outliner.SetStyle (:595) обновляет rows, но не font
+  SearchBox и FilterLabel, созданные до назначения style; row font и инструменты
+  могут различаться. Нулевой результат фильтра даёт пустой list без «ничего не найдено»
+  и действия сброса. Это доработка авторинга/ориентации, не поломка state.
+
+### Legacy: что действительно удалять и от чего это зависит
+
+В source-поиске найдены следующие группы. UPROPERTY/UCLASS/UFUNCTION нельзя объявить
+неиспользуемыми только по отсутствию C++ callers: нужны package/reference inventory,
+Blueprint compile и cook после миграции. Binary assets текстом не редактируются.
+
+- bAutoCreatePhysicalDriveProvider — поле без runtime reader, deprecated; удалить
+  после проверки/пересохранения затронутых serialized defaults.
+- UDIVESimulatePhysicsAction/UDIVEDeleteMeshAction — неисполняемые runtime compatibility
+  classes; AddAdminDefaultBindings (старый Admin API), ToggleMeshPhysicsForTarget/
+  DeleteMeshForTarget — совместимые заглушки. Убрать из новых authoring menus сразу,
+  заменить старые asset references на явные RuntimeDev actions где это диагностика,
+  затем удалить classes/functions и проверки, утверждающие существование заглушек.
+- UDIVESessionSubsystem — действующий World adapter, используемый ACTSRuntimeDev
+  ACTSDiveLegacyDevQuery.cpp:26. IsSessionActive отвечает «есть любая session», getters
+  требуют единственного LocalPlayer: это неодинаковый query scope. Целевой запрос
+  должен принимать Controller. Изменение ACTS принадлежит владельцу ACTS; наша
+  реализация удаляет adapter только после его миграции/проверки сборки.
+- RequestSession/WithParams/TryRequestSessionFromActionId — путь без явного Controller,
+  старый bool TryBeginSession и GetOutlinerRevision — compatibility API. Перевести
+  consumers на явный RequestInspection/PresentationRevision, затем удалить aliases.
+- FDIVEContinuousActionSlot, Executor.Begin/Update/End и DIVEActionExecution helpers
+  не мёртвые: Monitor и Inspectable ещё исполняют через них операции и подписываются
+  на старые device value delegates. Перевести Monitor на Host+ExecutionHandle и
+  OnActionEvent; оставить один dispatch, затем удалить slot/helper forwarding.
+- IDIVEPawnPhysicalDrive + Resolve → Player bool wrappers → typed Provider → backend
+  interface — работающая двойная цепочка. Она теряет причины отказов и усложняет End.
+  Выбранная цель — Monitor общается с typed provider/result; backend protected hooks
+  реализует Bridge. Старые interface entry points удаляются после миграции consumers.
+- UDIVELegacyKbmInputComponent и DIVEGripLegacyDevQuery — активные dev tools, а не
+  мусор только из-за имени. Если цель — полный отказ от Legacy Input, сначала заменить
+  тестовые сценарии/host wiring на Enhanced Input; затем удалить dev adapter и query.
+  Production dependencies на GRIP/MESS/ACTS при этом не добавляются.
+- Blueprint DIVE Action Event/Value Event — полезный authoring fan-out, а не мёртвый
+  код по названию/возрасту. Их не удалять вместе с внутренним legacy slot; критерий
+  чистоты — один executor/dispatch, а не отсутствие удобных device events.
+
+### План исправлений и критерии выхода
+
+**U1 — геометрия жеста (P1, первый обязательный блок).** Сохранить конкретную точку
+захвата/плечо и использовать её projected screen tangent для бокового вида, выбирать
+устойчивый режим при начале и ребазировать при изменении conditioning с гистерезисом.
+Нельзя лечить проблему только увеличением epsilon или знаком оси. В стабильном
+face-on виде сохранить polar rim drag; у маленьких ручек dead zone задавать в pixels
+с учётом projected size, без фиксированного1cm. Для нулевого screen tangent явно
+показывать выбранный запасной drag direction и фиксировать его на жест, не угадывать
+знак каждый кадр. Ограничить gain и исключить скачок при переключении/reseed.
+Linear получает согласованный mapping с тем же правилом устойчивости. Точки/rays/ось
+перевести согласованно в frame; положительные nonuniform scales проверять тестами,
+вырожденный/отрицательный scale явно отклонять в shared validation до Begin.
+Приёмка: X/Y/Z, near/far silhouette, ±малые углы вокруг edge-on, вид спереди/сзади,
+R0.2/1/10cm, scale(2,1,1), rotated/moving parent/socket, DPI1/1.5/2, минимум30/60/144Hz.
+Проверять знак движения *проекции захваченной точки* против drag, continuity и
+отсутствие усиливаемой субпиксельной дрожи. Exact degeneracy не объявлять определимой
+геометрией; запасное направление должно быть видно и стабильно.
+
+**U2 — единый typed lifecycle и legacy cleanup (P1).** Поднять причины Prepare/Submit/
+BeginDrive/EndDrive до единого owner-local feedback. Развести Commit и Cancel в root
+API и Blueprint wiring; Canceled/focus-loss/IMC removal/target destruction не commit.
+Перевести внутренний Monitor на typed action/drive handles и event router; удалить
+старые slots и bool forwarding после перевода callers. До удаления reflected aliases
+снять inventory C++/BP/catalog/placed instances, мигрировать UE средствами, compile/cook
+затронутый Content. Внешний ACTS caller — явная зависимость владельца; не править его
+исподтишка в DIVE. Критерий: один рабочий dispatch, отсутствие legacy callers в source
+и audited packages, отказ показывается обычным primary и Physical, потеря input
+откатывает только незавершённый control gesture и не снимает чужой GRIP lease.
+
+**U3 — понятный пользовательский UI (P2).** Bounded chrome по owner viewport/DPI,
+кнопки Interact/Physical и Exit/Cancel через тот же semantic root API. Видимые
+selected target/action, hold/latch hint и direction cue; backend-unavailable состояние
+с объяснением. Единый источник host-fed key labels. В outliner — актуальные fonts/style и видимый empty-filter state со сбросом.
+Сохранить проверку availability при начале/конце reservations. Обновить
+правила срока/сброса feedback на смену target/operation, чтобы старый отказ не выглядел
+как результат нового клика. Приёмка: реальные click/hover/press/release в маленьком
+split viewport, длинные RU/EN тексты, DPI1/1.5/2; все controls остаются достижимы.
+
+**U4 — keyboard/pointer routing (P2).** Единая policy text focus/menu/list/world;
+каждый key/click обрабатывается одним владельцем. Настоящие Slate tests с фокусом
+в Search/List/Menu: стрелки/Enter/Shift+F10/Escape/Tab/Backspace, keyboard после dismiss,
+scroll у границы viewport, drag через панель/край окна и возврат фокуса после Alt-Tab.
+Проверить captured widget sliders/scroll и occluders/движущиеся панели. Canceled
+и window focus loss отправлять в U2 Cancel. Критерий: ввод текста не меняет world,
+keyboard list selection соответствует visual selection, menu работает без мыши,
+нет stuck capture и двойного press. Не выдавать прямой вызов OnKeyDown за этот gate.
+
+**U5 — итоговая проверка и приёмка.** После изменений повторить targeted geometry/
+lifecycle/routing tests, затем optional GRIP on/off/absent Editor/Game Development/
+Shipping и packaged smoke, UI DPI/resize и actual project Pawn PIE/audit/cook UE5.9.
+Рабочая копия/зависимости закрепляются inputs; отдельная ручная приёмка владельца на
+его ручках/тумблерах и физическом VR остаётся обязательной. Устаревшие runtime aliases/slots/stubs удаляются после миграции consumers.
+Действующий RuntimeDev KBM adapter сохраняется как dev-инструмент по архитектурному
+контракту §5; его legacy input не переходит в Runtime/Bridge. Read-only World query
+нельзя удалить до миграции ACTS consumer его владельцем; выход из зависимости —
+явный Controller query и сборка ACTS без DIVESessionSubsystem, не изменение GRIP.
+Это план работ по поручению, а не утверждение, что исправления уже выполнены.
+
+Диагностические результаты — F:/repositories/DIVE-validation/2026-12-17-ux-audit;
+raw observations/source hashes и границы — mapping-observations.json. Общий generated
+бюджет20GiB, compact evidence1GiB/14 дней до31.12.2026. Исходники диагностического
+инструмента — Tests/Diagnostics/drive_mapping_probe.py; UE-бинарники этим аудитом
+не пересобирались, продакшен-код/GRIP/MESS/ACTS/пользовательские assets не менялись.
+
+## Проверка UE 5.9 — 12.12.2026
+
+Проверена UE 5.9.0 CL61469031 / Win64, код `650b749` поверх DIVE `2d5fa07`;
+исправления этого среза касаются discovery/Editor tests/acceptance host, production
+Core/Runtime/Bridge не изменялись. Точные inputs — final-source-inputs.json нового run.
+
+Подтверждена ошибка UnrealVersionSelector в копии KDP 5.9: UBT включает targets
+из Tests/Acceptance/Host в rules потребляющего проекта. Такое сканирование Tests
+есть и в UE 5.8; это дефект изоляции шаблона, а не доказательство несовместимости
+runtime с 5.9. Добавлен Tests/Acceptance/.ubtignore, не попадающий внутрь создаваемого
+standalone Host. В изолированной копии отрицательный discovery case без marker
+даёт CS0101/CS0111, положительный с marker генерирует project files успешно.
+
+Реальная Editor build дополнительно выявила strict first-include у acceptance fixture
+и LNK2019 параметризованного FStartPIEForAutomationCommand: installed UE5.9 не
+экспортирует этот helper. Тест использует public RequestPlaySession с ограниченным
+ожиданием HasBegunPlay и scoped strong settings вместо бесконечного AddToRoot.
+Live-resize fixture использует GetGameViewport вместо deprecated ViewportFrame.
+Отдельная регрессия проверяет фактический старт/завершение PIE.
+
+**Результат после исправлений:** все DIVE-модули и public consumer собраны с GRIP on;
+73 runtime/UI tests; по 10 UI tests на 1920×1080/DPI1.5 и 3840×2160/DPI2; два Editor
+теста SharedPipeline/PIEStartup. Failed/NotRun отсутствуют; один ожидаемый provider
+ambiguity warning в runtime, ноль warnings в UI/Editor reports. Восемь filesystem
+регрессий runner прошли. Editor PIE проверялась с process-only r.SSGI.Quality=0;
+проверка рендеринга с SSGI этим не подменяется.
+
+Исправленные четыре файла DIVE перенесены в Plugins/DeviceInteractiveViewExplorer
+копии F:/Unreal Engine/Projects/KDP 5.9. Её Source совпадает с tested host; Source
+GRIP/SharedPluginUtils также совпадает с зависимостями проверенной копии. Повторная
+генерация KDP5.9 уже не сообщает DIVE conflict, но останавливается на
+GRIPPhysicsHostTarget в KDP.vcxproj. Чужие GRIP/MESS/VFG не редактировались.
+Общая миграция/запуск KDP5.9 не приняты. Game Development/Shipping, packaged,
+полная optional matrix, project-specific PIE и физический VR на 5.9 этим проходом
+не проверялись. Прежние полные результаты UE5.8 не являются PASS для этих gates UE5.9.
+
+Outputs — F:/repositories/DIVE-validation/2026-12-12-ue59: финальная сводка,
+receipts/inputs/reports, discovery logs и проверенный compact archive. Общий generated
+бюджет 20 GiB, compact evidence 1 GiB; срок нового run — 14 дней до 26.12.2026.
+Tools/source сохранены локальным commit `650b749`; push этого прохода не выполнялся.
+Compact archive — 1 132 812 bytes, 360 проверенных файлов, SHA-256
+`914e40c68297b9e6442c1906a7b3ec1e473e84751b69adf0e691ba7ab66f934d`.
+После CRC/SHA-256 проверки собственный Host очищен; копии KDP и пользовательские
+assets в эту очистку не входят.
+
 ## Реализация продолжения блока 5 — 09.12.2026
 
 Гигиена 09–10.12.2026 завершена. Проверенный production Source — `caf6bfd`,

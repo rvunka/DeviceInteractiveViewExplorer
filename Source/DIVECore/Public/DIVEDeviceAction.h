@@ -66,6 +66,8 @@ struct DIVECORE_API FDIVEActionContext
 
 	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
 	FVector ViewLocation = FVector::ZeroVector;
+	/** True only when this context contains an initialized host view/ray sample. */
+	UPROPERTY(BlueprintReadWrite, Category = "DIVE") bool bHasViewSample = false;
 
 	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
 	FRotator ViewRotation = FRotator::ZeroRotator;
@@ -194,6 +196,11 @@ struct DIVECORE_API FDIVEInteractionUpdate
 	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
 	FVector2D ScreenDelta = FVector2D::ZeroVector;
 
+	/** A screen producer supplied this sample, including an intentional zero delta.
+	 * Ray-only hosts leave false; camera/parent motion then remains distinguishable from mouse motion. */
+	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
+	bool bHasScreenSample = false;
+
 	UPROPERTY(BlueprintReadWrite, Category = "DIVE")
 	float DeltaTime = 0.f;
 
@@ -260,7 +267,7 @@ class DIVECORE_API UDIVEDeviceAction : public UObject
 
 	/**
 	 * Optional retarget for who moves / who Execute uses as Context.Target.
-	 * Empty = keep the pick (legacy). Does not change PickTarget (Focus/Isolate/Delete stay on the hit).
+	 * Empty = keep the picked primitive. Does not change PickTarget (Focus/Isolate stay on the hit).
 	 * Prefer Component Name or Tag of the driven mesh — not PartId of an anchor.
 	 */
 	UPROPERTY(

@@ -12,6 +12,16 @@ bool CanDebug(const FDIVEActionContext &C)
 	       IsValid(C.Target.Get());
 }
 } // namespace
+UDIVESimulatePhysicsDevAction::UDIVESimulatePhysicsDevAction()
+{
+	RequiredCapabilities = int32(EDIVEHostCapability::Mutate) | int32(EDIVEHostCapability::Admin);
+	DisplayName = NSLOCTEXT("DIVE", "ContextMenuSimulatePhysics", "Simulate Physics");
+}
+UDIVEDeleteMeshDevAction::UDIVEDeleteMeshDevAction()
+{
+	RequiredCapabilities = int32(EDIVEHostCapability::Mutate) | int32(EDIVEHostCapability::Admin);
+	DisplayName = NSLOCTEXT("DIVE", "ContextMenuDeleteMesh", "Delete Mesh");
+}
 bool UDIVESimulatePhysicsDevAction::CanExecute_Implementation(const FDIVEActionContext &C) const
 {
 	return CanDebug(C) && UDIVEDeviceAction::CanExecute_Implementation(C);

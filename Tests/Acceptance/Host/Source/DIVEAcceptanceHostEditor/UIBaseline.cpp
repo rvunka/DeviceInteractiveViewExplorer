@@ -236,13 +236,14 @@ class FDIVELiveResizeCommand : public IAutomationLatentCommand
 			Menu->RemoveFromParent();
 		if (Readout)
 			Readout->RemoveFromParent();
-		if (GEngine->GameViewport && GEngine->GameViewport->ViewportFrame && OriginalSize.X > 0)
-			GEngine->GameViewport->ViewportFrame->ResizeFrame(OriginalSize.X, OriginalSize.Y, EWindowMode::Windowed);
+		if (GEngine->GameViewport && GEngine->GameViewport->GetGameViewport() && OriginalSize.X > 0)
+			GEngine->GameViewport->GetGameViewport()->ResizeFrame(OriginalSize.X, OriginalSize.Y,
+			                                                      EWindowMode::Windowed);
 	}
 	bool Update() override
 	{
 		auto *Viewport = GEngine->GameViewport.Get();
-		if (!Viewport || !Viewport->ViewportFrame || !Viewport->Viewport)
+		if (!Viewport || !Viewport->GetGameViewport() || !Viewport->Viewport)
 		{
 			Test->AddError(TEXT("Live offscreen viewport required"));
 			return true;
@@ -278,7 +279,7 @@ class FDIVELiveResizeCommand : public IAutomationLatentCommand
 		++Frames;
 		Readout->TickAnchor();
 		if (Frames == 8)
-			Viewport->ViewportFrame->ResizeFrame(640, 360, EWindowMode::Windowed);
+			Viewport->GetGameViewport()->ResizeFrame(640, 360, EWindowMode::Windowed);
 		if (Frames == 16 || Frames == 24)
 		{
 			const auto Size = Viewport->Viewport->GetSizeXY();
@@ -305,7 +306,7 @@ class FDIVELiveResizeCommand : public IAutomationLatentCommand
 			CheckBounds(TEXT("Whole wrapped readout remains inside owning split viewport"),
 			            Readout->GetWidgetFromName(TEXT("ReadoutBounds")));
 			if (Frames == 16)
-				Viewport->ViewportFrame->ResizeFrame(OriginalSize.X, OriginalSize.Y, EWindowMode::Windowed);
+				Viewport->GetGameViewport()->ResizeFrame(OriginalSize.X, OriginalSize.Y, EWindowMode::Windowed);
 			else
 				return true;
 		}

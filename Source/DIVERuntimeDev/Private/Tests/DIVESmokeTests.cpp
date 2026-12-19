@@ -13,11 +13,9 @@
 #include "DIVEHierarchy.h"
 #include "DIVEInspectableComponent.h"
 #include "DIVEDevActions.h"
-#include "DIVEPawnPhysicalDriveResolve.h"
 #include "DIVEPlayerComponent.h"
 #include "DIVEMonitorSession.h"
 #include "DIVETypes.h"
-#include "Utils/DIVEPlayerQuery.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SphereComponent.h"
@@ -25,6 +23,7 @@
 #include "Components/WidgetComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "Tests/DIVEGeometryTestAccess.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -174,9 +173,9 @@ bool FDIVEContextMenuDefaultBindingsSmokeTest::RunTest(const FString &Parameters
 	TestNull(TEXT("CDO has no DefaultIsolateAction inner"),
 	         FindObject<UDIVEIsolateAction>(MutableCdo, DIVE::kSeededIsolateAction));
 	TestNull(TEXT("CDO has no DefaultSimulatePhysicsAction inner"),
-	         FindObject<UDIVESimulatePhysicsAction>(MutableCdo, DIVE::kSeededSimulatePhysicsAction));
+	         FindObject<UObject>(MutableCdo, TEXT("DefaultSimulatePhysicsAction")));
 	TestNull(TEXT("CDO has no DefaultDeleteMeshAction inner"),
-	         FindObject<UDIVEDeleteMeshAction>(MutableCdo, DIVE::kSeededDeleteMeshAction));
+	         FindObject<UObject>(MutableCdo, TEXT("DefaultDeleteMeshAction")));
 
 	UWorld *World = nullptr;
 	if (GEngine)
@@ -271,8 +270,8 @@ bool FDIVEContextMenuDefaultBindingsSmokeTest::RunTest(const FString &Parameters
 		for (UDIVEDeviceAction *Action : Binding->Actions)
 		{
 			bFoundFocus |= Action && Action->IsA<UDIVEFocusAction>();
-			bFoundSimulate |= Action && Action->IsA<UDIVESimulatePhysicsAction>();
-			bFoundDelete |= Action && Action->IsA<UDIVEDeleteMeshAction>();
+			bFoundSimulate |= Action && Action->IsA<UDIVESimulatePhysicsDevAction>();
+			bFoundDelete |= Action && Action->IsA<UDIVEDeleteMeshDevAction>();
 		}
 	}
 	TestTrue(TEXT("Built-in Bindings include Focus"), bFoundFocus);
@@ -298,8 +297,8 @@ bool FDIVEContextMenuDefaultBindingsSmokeTest::RunTest(const FString &Parameters
 	}
 	TestFalse(TEXT("Production defaults exclude: Default Admin section has Header"), bFoundAdminHeader);
 
-	UDIVEDeleteMeshAction *ForeignDelete = NewObject<UDIVEDeleteMeshAction>(
-	    GetTransientPackage(), UDIVEDeleteMeshAction::StaticClass(), TEXT("ForeignDeleteMesh"));
+	UDIVEDeleteMeshDevAction *ForeignDelete = NewObject<UDIVEDeleteMeshDevAction>(
+	    GetTransientPackage(), UDIVEDeleteMeshDevAction::StaticClass(), TEXT("ForeignDeleteMesh"));
 	TestNotNull(TEXT("Foreign DeleteMesh action"), ForeignDelete);
 	if (ForeignDelete)
 	{
@@ -358,60 +357,35 @@ bool FDIVEContextMenuDefaultBindingsSmokeTest::RunTest(const FString &Parameters
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEPawnPhysicalDriveResolveSmokeTest, "DIVE.PawnPhysicalDrive.Resolve",
-                                 SmokeUnitTestFlags)
-
-bool FDIVEPawnPhysicalDriveResolveSmokeTest::RunTest(const FString &Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDIVEExplicitPhysicalProvider, "DIVE.PawnPhysicalDrive.ExplicitProviderOnly",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+                                     EAutomationTestFlags::EngineFilter)
+bool FDIVEExplicitPhysicalProvider::RunTest(const FString &)
 {
-	(void)Parameters;
-
-	TestNull(TEXT("FindOnPawn null for null pawn"), DIVEPawnPhysicalDriveResolve::FindOnPawn(nullptr));
-	TestNull(TEXT("FindOnPlayerController null for null PC"),
-	         DIVEPawnPhysicalDriveResolve::FindOnPlayerController(nullptr));
-
 	UWorld *World = nullptr;
 	if (GEngine)
-	{
-		for (const FWorldContext &Context : GEngine->GetWorldContexts())
-		{
-			if (UWorld *Candidate = Context.World())
+		for (const auto &Context : GEngine->GetWorldContexts())
+			if (Context.World())
 			{
-				World = Candidate;
+				World = Context.World();
 				break;
 			}
-		}
-	}
-
-	if (!World)
-	{
-		AddInfo(TEXT("No live Engine world — skipped N>1 pawn physical drive resolve asserts."));
-		return true;
-	}
-
-	ADIVETestPhysicalDrivePawn *Pawn = World->SpawnActor<ADIVETestPhysicalDrivePawn>(
-	    ADIVETestPhysicalDrivePawn::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
-	TestNotNull(TEXT("Spawned test physical-drive pawn"), Pawn);
-	if (!Pawn)
-	{
+	if (!TestNotNull(TEXT("Engine world exists"), World))
 		return false;
-	}
-
-	UDIVETestPawnPhysicalDriveComponent *SecondDrive = NewObject<UDIVETestPawnPhysicalDriveComponent>(
-	    Pawn, UDIVETestPawnPhysicalDriveComponent::StaticClass(), TEXT("DriveB"));
-	TestNotNull(TEXT("Second physical-drive component"), SecondDrive);
-	if (SecondDrive)
-	{
-		Pawn->AddInstanceComponent(SecondDrive);
-		if (!SecondDrive->IsRegistered())
-		{
-			SecondDrive->RegisterComponent();
-		}
-	}
-
-	TestNull(TEXT("Unnamed resolve refuses N>1 implementors"), DIVEPawnPhysicalDriveResolve::FindOnPawn(Pawn));
-	TestNotNull(TEXT("Named resolve finds DriveB among N>1"),
-	            DIVEPawnPhysicalDriveResolve::FindOnPawn(Pawn, TEXT("DriveB")));
-
+	auto *Pawn = World->SpawnActor<ADIVETestPhysicalDrivePawn>();
+	if (!TestNotNull(TEXT("Feature root pawn"), Pawn))
+		return false;
+	auto *Unexpected = NewObject<UDIVETestPawnPhysicalDriveComponent>(Pawn);
+	Pawn->AddInstanceComponent(Unexpected);
+	Unexpected->RegisterComponent();
+	auto *Player = NewObject<UDIVEPlayerComponent>(Pawn);
+	Pawn->AddInstanceComponent(Player);
+	Player->RegisterComponent();
+	const auto Result = Player->BeginPhysicalDrive(FDIVEPawnPhysicalDriveContext());
+	TestEqual(TEXT("Unconfigured root returns typed MissingBackend"), Result.Reason, EDIVEActionReason::MissingBackend);
+	TestFalse(TEXT("Refusal creates no drive handle"), Result.Handle.IsSet());
+	TestEqual(TEXT("Arbitrary pawn interface is never queried"), Unexpected->PrepareCalls, 0);
+	TestEqual(TEXT("Arbitrary pawn interface is never started"), Unexpected->BeginCalls, 0);
 	Pawn->Destroy();
 	return true;
 }
@@ -1036,9 +1010,6 @@ bool FDIVEComponentNameMatchSmokeTest::RunTest(const FString &Parameters)
 	TestFalse(TEXT("ComponentName does not treat FocusId/PartId as a name match"),
 	          Inspectable->DoesTargetQueryMatchPick(FocusIdQuery, Pick));
 
-	TestFalse(TEXT("Wrong ActionId does not open session"),
-	          const_cast<UDIVEInspectableComponent *>(Inspectable)->TryRequestSessionFromActionId(TEXT("NotOpenDIVE")));
-
 	return true;
 }
 
@@ -1523,8 +1494,6 @@ bool FDIVEInspectableValidationSmokeTest::RunTest(const FString &Parameters)
 	    [](const FDIVEActionBinding &Binding) { return Binding.BindingId == DIVE::kBindingBuiltInAdmin; });
 	TestFalse(TEXT("Removing BuiltIn.Admin leaves it gone"), HasBuiltInAdmin(Inspectable));
 
-	Inspectable->AddAdminDefaultBindings();
-	TestFalse(TEXT("Legacy runtime alias cannot restore debug defaults"), HasBuiltInAdmin(Inspectable));
 	UDIVEDevActionLibrary::AddDebugDefaults(Inspectable);
 	TestTrue(TEXT("Explicit RuntimeDev tool adds BuiltIn.Admin"), HasBuiltInAdmin(Inspectable));
 
@@ -1549,8 +1518,8 @@ bool FDIVEInspectableValidationSmokeTest::RunTest(const FString &Parameters)
 
 		for (UDIVEDeviceAction *Action : Binding.Actions)
 		{
-			bRestoredSimulate |= Action && Action->IsA<UDIVESimulatePhysicsAction>();
-			bRestoredDelete |= Action && Action->IsA<UDIVEDeleteMeshAction>();
+			bRestoredSimulate |= Action && Action->IsA<UDIVESimulatePhysicsDevAction>();
+			bRestoredDelete |= Action && Action->IsA<UDIVEDeleteMeshDevAction>();
 		}
 	}
 	TestTrue(TEXT("Add Admin Defaults restores Simulate Physics"), bRestoredSimulate);
@@ -1838,6 +1807,8 @@ bool FDIVEDriveBuiltInActionsSmokeTest::RunTest(const FString &Parameters)
 		Rotary->DegreesPerPixel = 1.f;
 		Rotary->bLimitAngle = false;
 		TestTrue(TEXT("Rotary CanExecute on kinematic primitive"), Rotary->CanExecute(Context));
+		UDIVETestActionValueSink *CancelSink = NewObject<UDIVETestActionValueSink>();
+		Rotary->OnValueChanged.AddUniqueDynamic(CancelSink, &UDIVETestActionValueSink::HandleValue);
 		Rotary->MarkInteractionActive(Context);
 		TestTrue(TEXT("Rotary Begin"), DIVEGeometryTests::Begin(Rotary, Context));
 		DIVEGeometryTests::Update(Rotary, MakeZUpPolarUpdate(0.f));
@@ -1869,7 +1840,10 @@ bool FDIVEDriveBuiltInActionsSmokeTest::RunTest(const FString &Parameters)
 			TestTrue(TEXT("Unlimited rotary Normalized stays in 0..1"),
 			         RotaryValue.Normalized >= 0.f && RotaryValue.Normalized <= 1.f);
 		}
+		const int32 ValuesBeforeCancel = CancelSink->Normalized.Num();
 		DIVEGeometryTests::End(Rotary, false);
+		TestEqual(TEXT("Rotary cancel publishes one restored value"), CancelSink->Normalized.Num(), ValuesBeforeCancel + 1);
+		TestTrue(TEXT("Rotary listener receives restored value"), FMath::IsNearlyEqual(CancelSink->Normalized.Last(), CancelSink->Normalized[0]));
 		TestTrue(TEXT("Rotary cancel restores start rotation"), Sphere->GetRelativeRotation().IsNearlyZero(0.05f));
 
 		Rotary->bLimitAngle = true;
@@ -2036,6 +2010,8 @@ bool FDIVEDriveBuiltInActionsSmokeTest::RunTest(const FString &Parameters)
 		Threaded->DegreesPerPixel = 1.f;
 		Threaded->TurnsToRelease = 1.f;
 		Threaded->PitchCmPerTurn = 2.f;
+		UDIVETestActionValueSink *ThreadedCancelSink = NewObject<UDIVETestActionValueSink>();
+		Threaded->OnValueChanged.AddUniqueDynamic(ThreadedCancelSink, &UDIVETestActionValueSink::HandleValue);
 		Context.PickHit.ImpactPoint = FVector(0.f, 10.f, 0.f);
 		Threaded->MarkInteractionActive(Context);
 		TestTrue(TEXT("Threaded Begin"), DIVEGeometryTests::Begin(Threaded, Context));
@@ -2055,6 +2031,7 @@ bool FDIVEDriveBuiltInActionsSmokeTest::RunTest(const FString &Parameters)
 		DIVEGeometryTests::End(Threaded, false);
 		TestTrue(TEXT("Threaded cancel restores start transform"),
 		         Sphere->GetRelativeTransform().Equals(FTransform::Identity, 0.05f));
+		TestTrue(TEXT("Threaded listener receives restored value"), FMath::IsNearlyEqual(ThreadedCancelSink->Normalized.Last(), ThreadedCancelSink->Normalized[0]));
 
 		Threaded->bRestoreOnCancel = false;
 		Threaded->MarkInteractionActive(Context);
@@ -2124,6 +2101,8 @@ bool FDIVEDriveBuiltInActionsSmokeTest::RunTest(const FString &Parameters)
 		Sphere->SetRelativeTransform(FTransform::Identity);
 		Linear->Axis = EDIVEDriveAxis::X;
 		Linear->CmPerPixel = 1.f;
+		UDIVETestActionValueSink *LinearCancelSink = NewObject<UDIVETestActionValueSink>();
+		Linear->OnValueChanged.AddUniqueDynamic(LinearCancelSink, &UDIVETestActionValueSink::HandleValue);
 		Linear->bLimitTravel = true;
 		Linear->MinTravelCm = 0.f;
 		Linear->MaxTravelCm = 10.f;
@@ -2179,6 +2158,7 @@ bool FDIVEDriveBuiltInActionsSmokeTest::RunTest(const FString &Parameters)
 		DIVEGeometryTests::End(Linear, false);
 		TestTrue(TEXT("Linear cancel restores start transform"),
 		         Sphere->GetRelativeTransform().Equals(FTransform::Identity, 0.05f));
+		TestTrue(TEXT("Linear listener receives restored value"), FMath::IsNearlyEqual(LinearCancelSink->Normalized.Last(), LinearCancelSink->Normalized[0]));
 
 		Linear->bLimitTravel = false;
 		Linear->MarkInteractionActive(Context);
@@ -2293,7 +2273,22 @@ bool FDIVEDriveBuiltInActionsSmokeTest::RunTest(const FString &Parameters)
 	}
 
 	{
-		ADIVETestPhysicalDrivePawn *PhysicalHost = SpawnSmokeHost(World);
+		// A loaded editor world does not guarantee a simulating physics scene.
+		// Exercise the physical-parent guard with an explicitly welded game-world fixture.
+		UWorld *PhysicsWorld = UWorld::CreateWorld(EWorldType::Game, false);
+		if (!TestNotNull(TEXT("Physics fixture world"), PhysicsWorld))
+		{
+			Host->Destroy();
+			return false;
+		}
+		GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(PhysicsWorld);
+		ON_SCOPE_EXIT
+		{
+			GEngine->DestroyWorldContext(PhysicsWorld);
+			PhysicsWorld->DestroyWorld(false);
+		};
+		PhysicsWorld->InitializeActorsForPlay(FURL());
+		ADIVETestPhysicalDrivePawn *PhysicalHost = SpawnSmokeHost(PhysicsWorld);
 		TestNotNull(TEXT("Physical-device host"), PhysicalHost);
 		if (PhysicalHost)
 		{
@@ -2311,6 +2306,8 @@ bool FDIVEDriveBuiltInActionsSmokeTest::RunTest(const FString &Parameters)
 			Knob->SetupAttachment(DeviceBody);
 			PhysicalHost->AddInstanceComponent(Knob);
 			Knob->RegisterComponent();
+			Knob->WeldTo(DeviceBody);
+			TestTrue(TEXT("Physical fixture starts with a welded child"), Knob->IsWelded());
 
 			FDIVEActionContext KnobContext;
 			UDIVEInspectableComponent *PhysicalDevice = NewObject<UDIVEInspectableComponent>(PhysicalHost);
@@ -2392,7 +2389,7 @@ bool FDIVEPhysicalGrabOnlySmokeTest::RunTest(const FString &Parameters)
 	}
 
 	UDIVEMonitorSession *Subsystem = UDIVEMonitorSession::ForUniqueLocalPlayer(World);
-	APlayerController *PC = DIVEPlayerQuery::FindLocalPlayerController(World);
+	APlayerController *PC = Subsystem ? Subsystem->GetSessionController() : nullptr;
 	if (!Subsystem || !PC)
 	{
 		AddInfo(TEXT("No session subsystem or local PC — skipped Physical routing asserts."));
@@ -2497,7 +2494,7 @@ bool FDIVESessionLifecycleSmokeTest::RunTest(const FString &Parameters)
 		return true;
 	}
 
-	if (!DIVEPlayerQuery::FindLocalPlayerController(World))
+	if (!Subsystem->GetSessionController())
 	{
 		AddInfo(TEXT("No local PlayerController — skipped (Editor smoke without PIE)."));
 		return true;
@@ -3494,7 +3491,7 @@ bool FDIVEQoLOutlinerRevisionSmokeTest::RunTest(const FString &Parameters)
 	ForeignBinding.Actions.Add(ForeignInstall);
 	Inspectable->Bindings.Add(ForeignBinding);
 
-	const int32 RevisionBefore = Inspectable->GetOutlinerRevision();
+	const uint64 RevisionBefore = Inspectable->GetRuntimeState()->GetPresentationRevision();
 	TArray<UPrimitiveComponent *> Aggregate;
 	Aggregate.Add(Cover);
 	FDIVEPartInstallation *CoverRecord =
@@ -3503,7 +3500,8 @@ bool FDIVEQoLOutlinerRevisionSmokeTest::RunTest(const FString &Parameters)
 		return false;
 	CoverRecord->bDemounted = true;
 	DIVEDisassembly::ApplyDisposition(Aggregate, EDIVEPartDisposition::Stash, FVector::ZeroVector);
-	TestTrue(TEXT("Outliner revision bumps on Disposition"), Inspectable->GetOutlinerRevision() > RevisionBefore);
+	TestTrue(TEXT("Outliner revision bumps on Disposition"),
+	         Inspectable->GetRuntimeState()->GetPresentationRevision() > RevisionBefore);
 
 	const FDIVEFocusTarget CoverPick = FDIVEFocusTarget::FromPrimitive(Cover, NAME_None);
 	TArray<const FDIVEActionBinding *> Matched;
@@ -3542,9 +3540,10 @@ bool FDIVEQoLOutlinerRevisionSmokeTest::RunTest(const FString &Parameters)
 	CoverContext.DeviceHost = Device;
 	TestTrue(TEXT("Same-binding Install CanExecute while Stashed"), Install->CanExecute(CoverContext));
 
-	const int32 RevisionAfterStash = Inspectable->GetOutlinerRevision();
+	const uint64 RevisionAfterStash = Inspectable->GetRuntimeState()->GetPresentationRevision();
 	TestTrue(TEXT("Install execute"), DIVEGeometryTests::Execute(Install, CoverContext));
-	TestTrue(TEXT("Outliner revision bumps on Install"), Inspectable->GetOutlinerRevision() > RevisionAfterStash);
+	TestTrue(TEXT("Outliner revision bumps on Install"),
+	         Inspectable->GetRuntimeState()->GetPresentationRevision() > RevisionAfterStash);
 
 	TestTrue(TEXT("Cover Seated after Install"), DIVE::IsPrimitiveSeatedOnDevice(Cover, Device));
 	TestFalse(TEXT("Install hidden while Seated"), Install->GetDisplayState(CoverContext).bVisible);
@@ -3595,7 +3594,7 @@ bool FDIVESessionWidgetPointerNoPrimarySmokeTest::RunTest(const FString &Paramet
 		return true;
 	}
 
-	APlayerController *PlayerController = DIVEPlayerQuery::FindLocalPlayerController(World);
+	APlayerController *PlayerController = Subsystem->GetSessionController();
 	if (!PlayerController)
 	{
 		AddInfo(TEXT("No local PlayerController — skipped (Editor smoke without PIE)."));

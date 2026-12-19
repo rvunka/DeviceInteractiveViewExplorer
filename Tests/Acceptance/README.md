@@ -2,6 +2,10 @@
 
 `python Tests/Acceptance/acceptance.py prepare --output F:/repositories/DIVE-validation/<run> --variant on`
 создаёт source-copy host без KDP/Saved. Рабочие плагины не изменяются.
+`Tests/Acceptance/.ubtignore` исключает вложенные host templates из discovery UBT
+потребляющего проекта. Не переносить marker внутрь `Host`: созданная standalone-копия
+должна обнаруживать собственные targets/modules. Это требуется и при копировании
+всего Git-репозитория плагина в новый UE-проект.
 Варианты GRIP: `on`, `off` (установлен, выключен), `absent` (каталог исключён).
 `configure --variant <variant>` переключает уже созданную копию. Перед проверкой
 обновлённого DIVE выполнить `sync`; `sync-fixture` обновляет только host,
@@ -35,6 +39,9 @@ RenderOffscreen может быть чёрным. Композиция не яв
 report без Failed/NotRun и свежий smoke JSON с passed=true. Timestamped logs,
 receipts и inputs manifests связывают команды с конкретным содержимым копии.
 Отдельные smoke JSON сохраняются до следующего запуска; latest файлы — указатели.
+`editor-test --prefix DIVE.Authoring.SharedPipeline+DIVE.Authoring.PIEStartup` запускает отдельный EditorContext набор
+без -game (SharedPipeline/PIEStartup). ProjectPIESession требует проектный DefaultPawn
+с DIVE root и не входит в standalone host gate. Runtime `test` сохраняет -game.
 Editor tests требуют certificate успешной сборки с совпадающими native inputs и DLL;
 packaged smoke — certificate соответствующих variant, host inputs и package products.
 Изменённый Source или DLL требует новой сборки. Prepare не переиспользует уже
@@ -56,6 +63,11 @@ Filesystem-регрессии инструментов: `python Tests/Acceptance
 `audit` читает и компилирует затронутые assets без сохранения;
 `cook` пишет Map_KDP в `<run>/KDP-Cooked`. Проектный Content не мигрируется.
 KDP inputs дописываются в receipt отдельно от inputs изолированного host.
+`--project-root` выбирает исходную KDP либо KDP5.9; `--engine` должен соответствовать
+версии выбранного проекта. `--prefix` с test/pie даёт точное воспроизведение отдельного
+сценария и не заменяет весь corpus. После изменения Content выполнить build для нового pin.
+Build pins независимы: kdp58-built-inputs.json и kdp59-built-inputs.json, чтобы проверка
+одной копии не аннулировала другую. Timestamped receipts сохраняют точную сборку.
 
 `python Tests/Acceptance/compact.py --output <run>` сохраняет reports, receipts,
 снимки исходников fixtures/dependencies и проверяет CRC/SHA-256 каждого файла архива.
@@ -66,7 +78,9 @@ KDP inputs дописываются в receipt отдельно от inputs из
 Полная последовательная матрица: `python Tests/Acceptance/matrix.py --output <run>`.
 Она фиксирует Source/Config/Content и отклоняет их изменения между шагами.
 `--resume` продолжает только при совпадении исходного manifest и пропускает
-полностью завершённые конфигурации. UBT и UAT ожидают общий build mutex.
+полностью завершённые конфигурации. Не запускать другие UBT/UAT сборки одновременно,
+включая другую версию UE: общий пользовательский UBT Log.txt может конфликтовать до
+захвата mutex. Nested -ubtargs=-WaitMutex не защищает внешний процесс UBT в UAT.
 Четыре packaged receipts сохраняют SHA-256 исполняемых файлов и результаты smoke
 до перезаписи package следующим вариантом. После матрицы повторяются UI DPI 1.5/2.
 
@@ -76,6 +90,8 @@ KDP build пересчитывает граф UBT (`-NoUBTMakefiles`), чтоб�
 DIVE Source и project Source/Config/Content, привязаны к сохранённой сборке и не
 сертифицируют последующие незасобранные изменения зависимостей. Параллельные правки
 GRIP не означают изменения уже загруженного binary. Это различие фиксируется в receipt.
+Content pin включает Project, __ExternalActors__/Project и __ExternalObjects__/Project,
+чтобы размещённые экземпляры карты участвовали в проверке неизменности.
 Cook использует SkipZenStore и отдельный KDP-Cooked.
 
 У UE5.8 SSGI AO есть assert на нескольких view. KDP UI/input и PIE запускаются с

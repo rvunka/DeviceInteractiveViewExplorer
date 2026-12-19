@@ -6,8 +6,6 @@
 
 namespace DIVE
 {
-/** Action name for ACTS → DIVE session. Host: OnActionExecuted → TryRequestSessionFromActionId. */
-inline const FName kActionOpenDIVE = TEXT("OpenDIVE");
 inline constexpr float kDefaultOrbitDistance = 200.f;
 inline constexpr float kDefaultMinOrbitDistance = 20.f;
 inline constexpr float kDefaultMaxOrbitDistance = 2000.f;
@@ -25,8 +23,6 @@ inline const FName kBindingBuiltInAdmin = TEXT("BuiltIn.Admin");
 /** Named inners created by Inspectable seed / Add Admin Defaults. Must never exist on the native CDO. */
 inline constexpr TCHAR kSeededFocusAction[] = TEXT("DefaultFocusAction");
 inline constexpr TCHAR kSeededIsolateAction[] = TEXT("DefaultIsolateAction");
-inline constexpr TCHAR kSeededSimulatePhysicsAction[] = TEXT("DefaultSimulatePhysicsAction");
-inline constexpr TCHAR kSeededDeleteMeshAction[] = TEXT("DefaultDeleteMeshAction");
 
 DIVECORE_API FString NormalizeComponentToken(FString Token);
-}
+} // namespace DIVE

@@ -1,8 +1,8 @@
 // Copyright (c) 2026. All Rights Reserved.
+#include "DIVEAcceptanceFixture.h"
 #include "Components/SphereComponent.h"
 #include "DIVEActionExecutor.h"
 #include "DIVEInspectableComponent.h"
-#include "DIVEAcceptanceFixture.h"
 
 ADIVEAcceptanceFixture::ADIVEAcceptanceFixture()
 {

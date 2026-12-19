@@ -35,6 +35,7 @@ struct DIVERUNTIME_API FDIVESessionChromeStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|SessionChrome|Text",
 	          meta = (DisplayName = "Mode Switch Hint", ToolTip = "e.g. Tab — switch mode. Empty hides the hint."))
 	FText ModeSwitchHint;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|SessionChrome|Text") FText PrimaryActionHint;
 	/** Host-supplied descriptions of the currently mapped input; DIVE never guesses keys. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|SessionChrome|Text") FText InteractHint;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DIVE|SessionChrome|Text") FText PhysicalHint;

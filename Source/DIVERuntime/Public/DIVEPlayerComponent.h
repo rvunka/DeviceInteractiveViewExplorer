@@ -21,6 +21,10 @@
 #include "DIVEPlayerComponent.generated.h"
 
 class APlayerController;
+struct FFocusEvent;
+class FWeakWidgetPath;
+class FWidgetPath;
+class SWidget;
 class UDIVEContextMenuWidget;
 class UDIVEValueReadoutWidget;
 
@@ -31,7 +35,7 @@ DECLARE_DYNAMIC_DELEGATE_OneParam(FDIVEReleaseInputLease, FGuid, Token);
  * Sole player-side DIVE ActorComponent: session input, chrome, context menu, optional Physical provider.
  */
 UCLASS(ClassGroup = (DIVE), meta = (BlueprintSpawnableComponent, DisplayName = "DIVE Player"))
-class DIVERUNTIME_API UDIVEPlayerComponent : public UActorComponent, public IDIVEPawnPhysicalDrive
+class DIVERUNTIME_API UDIVEPlayerComponent : public UActorComponent
 {
 	GENERATED_BODY()
 	friend class UDIVEMonitorPresenter;
@@ -85,6 +89,10 @@ class DIVERUNTIME_API UDIVEPlayerComponent : public UActorComponent, public IDIV
 	UFUNCTION(BlueprintCallable, Category = "DIVE|Input")
 	void HandlePrimaryActionReleased();
 
+	/** Input Canceled: rollback the current gesture instead of committing a release. */
+	UFUNCTION(BlueprintCallable, Category = "DIVE|Input")
+	void HandlePrimaryActionCanceled();
+
 	UFUNCTION(BlueprintCallable, Category = "DIVE|Input")
 	void HandleManualRotatePressed();
 
@@ -124,12 +132,10 @@ class DIVERUNTIME_API UDIVEPlayerComponent : public UActorComponent, public IDIV
 		return PhysicalDriveProvider;
 	}
 
-	virtual bool CanBeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext &Context) const override;
-	virtual bool BeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext &Context) override;
-	virtual void EndPawnPhysicalDrive_Implementation(bool bCommit) override;
-	virtual void HandlePawnPhysicalManualRotatePressed_Implementation() override;
-	virtual void HandlePawnPhysicalManualRotateReleased_Implementation() override;
-	virtual void HandlePawnPhysicalGrabHoldDistanceScroll_Implementation(float WheelDelta) override;
+	FDIVEDriveResult BeginPhysicalDrive(const FDIVEPawnPhysicalDriveContext &Context);
+	FDIVEDriveResult EndPhysicalDrive(bool bCommit);
+	void SetPhysicalManualRotate(bool bPressed);
+	void AdjustPhysicalHoldDistance(float WheelDelta);
 
 	UPROPERTY(
 	    EditAnywhere, Instanced, Category = "DIVE|Player",
@@ -137,11 +143,6 @@ class DIVERUNTIME_API UDIVEPlayerComponent : public UActorComponent, public IDIV
 	        (DisplayName = "Physical Drive Provider",
 	         ToolTip = "Explicit instanced backend. Select DIVE GRIP Physical Drive to use the optional GRIP adapter."))
 	TObjectPtr<UDIVEPawnPhysicalDriveProvider> PhysicalDriveProvider;
-
-	UPROPERTY(meta = (DeprecatedProperty,
-	                  DeprecationMessage =
-	                      "Assign PhysicalDriveProvider explicitly; automatic global registration was removed"))
-	bool bAutoCreatePhysicalDriveProvider = false;
 
 	UPROPERTY(EditAnywhere, Category = "DIVE|Input")
 	bool bShowMouseCursorInSession = true;
@@ -222,11 +223,19 @@ class DIVERUNTIME_API UDIVEPlayerComponent : public UActorComponent, public IDIV
 	void RoutePrimaryActionPressed(const FVector2D &ScreenPosition);
 	void RoutePrimaryActionReleased();
 	bool ShouldSuppressSessionInput() const;
+	bool IsTextInputFocused() const;
+	FDelegateHandle ApplicationDeactivateHandle;
+	FDelegateHandle FocusChangingHandle;
+	void HandleSlateFocusChanging(const FFocusEvent &Event, const FWeakWidgetPath &OldPath,
+	                              const TSharedPtr<SWidget> &OldWidget, const FWidgetPath &NewPath,
+	                              const TSharedPtr<SWidget> &NewWidget);
 
 	UPROPERTY(Transient, Instanced) TObjectPtr<class UDIVEMonitorPresenter> Presenter;
 
 	bool bOrbitKeyHeld = false;
 	FVector2D PrimaryActionLastPosition = FVector2D::ZeroVector;
+	bool bHasPrimaryCursorSample = false;
+	void RebasePrimaryCursor();
 	bool bSessionPresentationActive = false;
 	bool bHasLastOrbitMousePosition = false;
 	FVector2D LastOrbitMousePosition = FVector2D::ZeroVector;
@@ -239,10 +248,13 @@ class DIVERUNTIME_API UDIVEPlayerComponent : public UActorComponent, public IDIV
 	void RefreshLocalControlState();
 	void HandleGainedLocalControl();
 	void HandleLostLocalControl();
+	void ShutdownPhysicalDriveProviders();
 
 	bool bWasLocallyControlled = false;
 	bool bHasLocalControlSample = false;
 
 	TWeakObjectPtr<class UDIVEMonitorSession> BoundSession;
 	FDIVEDriveHandle PhysicalDriveHandle;
+	UPROPERTY(Transient) TObjectPtr<UDIVEPawnPhysicalDriveProvider> ActivePhysicalDriveProvider;
+	bool bBeginningPhysicalDrive = false;
 };

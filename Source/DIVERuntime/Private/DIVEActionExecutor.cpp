@@ -180,7 +180,7 @@ FDIVEActionResult UDIVEActionExecutor::ReservePart(const FDIVEActionHostHandle &
 	auto *Device = Cast<UDIVEInspectableComponent>(GetOuter());
 	if (!PartId.IsValid() || !Device)
 		return Reject(EDIVEActionReason::InvalidRequest);
-	return SubmitInternal(PrepareInternal(Device->GetWorld(), Host, nullptr, {}, PartId), nullptr);
+	return SubmitInternal(PrepareInternal(Device->GetWorld(), Host, nullptr, {}, PartId));
 }
 FDIVEActionResult UDIVEActionExecutor::TransferReservation(const FDIVEActionHostHandle &Host,
                                                            const FDIVEExecutionHandle &Handle,
@@ -242,11 +242,11 @@ FDIVEActionDisplayState UDIVEActionExecutor::EvaluateDisplayState(UDIVEDeviceAct
 
 FDIVEActionResult UDIVEActionExecutor::Submit(const FDIVEPreparedInvocation &Prepared)
 {
-	return SubmitInternal(Prepared, nullptr);
+	return SubmitInternal(Prepared);
 }
 
 FDIVEActionResult UDIVEActionExecutor::SubmitInternal(const FDIVEPreparedInvocation &Prepared,
-                                                      FDIVEContinuousActionSlot *PublishSlot)
+                                                      TFunction<void(const FDIVEActionResult &)> PublishReceipt)
 {
 	if (!IsInGameThread())
 		return Reject(EDIVEActionReason::WrongThread);
@@ -276,12 +276,6 @@ FDIVEActionResult UDIVEActionExecutor::SubmitInternal(const FDIVEPreparedInvocat
 	TStrongObjectPtr<UDIVEActionExecution> Lifetime(NewObject<UDIVEActionExecution>(this));
 	UDIVEActionExecution *Execution = Lifetime.Get();
 	Execution->Definition = Current.Definition.Get();
-	if (PublishSlot && !Current.bReservationOnly)
-	{
-		Execution->Strategy = Execution->Definition->CreateStrategy(Execution);
-		if (!Execution->Strategy)
-			return Reject(EDIVEActionReason::InvalidAction);
-	}
 	Execution->Device = Device;
 	Execution->World = Current.World;
 	Execution->Host = Current.Host;
@@ -297,45 +291,21 @@ FDIVEActionResult UDIVEActionExecutor::SubmitInternal(const FDIVEPreparedInvocat
 	Execution->Handle.HostId = Current.Host.HostId;
 	Execution->Handle.Receipt = Execution;
 	Executions.Add(Execution);
-	if (PublishSlot)
-	{
-		PublishSlot->Execution = Execution;
-		PublishSlot->Inspectable = Device;
-		PublishSlot->ActiveAction = Cast<UDIVEContinuousDeviceAction>(Execution->Strategy);
-	}
 	Commands.Add({ECommand::Start, Execution, {}, {}});
+	if (PublishReceipt)
+	{
+		TGuardValue<bool> DispatchGuard(Execution->bDispatching, true);
+		PublishReceipt(Execution->GetResult());
+	}
 	DrainCommands();
 	ScheduleDrain();
 	return Execution->GetResult();
 }
 
-bool UDIVEActionExecutor::Begin(UWorld *World, UDIVEInspectableComponent *Device, FDIVEContinuousActionSlot &Slot,
-                                UDIVEDeviceAction *Source, const FDIVEActionContext &Context, UObject *HostOwner,
-                                FDIVEActionResult *OutResult)
+FDIVEActionResult UDIVEActionExecutor::SubmitWithReceipt(const FDIVEPreparedInvocation &Prepared,
+                                                         TFunction<void(const FDIVEActionResult &)> PublishReceipt)
 {
-	if (OutResult)
-		*OutResult = Reject(EDIVEActionReason::InvalidRequest);
-	if (!IsInGameThread() || IsDispatching() || bEvaluating || Slot.IsActive())
-		return false;
-	FDIVEActionContext Resolved = Context;
-	if (!ResolveOwnedContext(World, Device, Resolved))
-		return false;
-	if (Slot.Inspectable.IsValid() && Slot.Inspectable.Get() != Device)
-		return false;
-	Slot.Reset();
-	FDIVEActionHostHandle Host;
-	if (auto *Session = Cast<UDIVEMonitorSession>(HostOwner))
-		Host = Session->GetActionHost(Device);
-	else
-		Host = RegisterHost(HostOwner ? HostOwner : Device);
-	const FDIVEActionResult Result = SubmitInternal(PrepareInvocation(World, Host, Source, Resolved), &Slot);
-	if (OutResult)
-		*OutResult = Result;
-	UDIVEActionExecution *Record = Cast<UDIVEActionExecution>(Result.Handle.Receipt.Get());
-	const bool bAccepted = Record && Record->bAccepted;
-	if (!Record || Record->IsTerminal())
-		Slot.Reset();
-	return bAccepted;
+	return SubmitInternal(Prepared, MoveTemp(PublishReceipt));
 }
 
 void UDIVEActionExecutor::Start(UDIVEActionExecution *Execution)
@@ -674,42 +644,6 @@ FDIVEActionResult UDIVEActionExecutor::UpdateAction(const FDIVEActionHostHandle 
 	if (bDeferred && !Result.IsTerminal())
 		Result.Status = EDIVEActionStatus::Queued;
 	return Result;
-}
-
-void UDIVEActionExecutor::End(FDIVEContinuousActionSlot &Slot, bool bCommit)
-{
-	if (!IsInGameThread())
-		return;
-	TStrongObjectPtr<UDIVEActionExecution> Execution(Slot.Execution.Get());
-	if (!Execution)
-	{
-		Slot.Reset();
-		return;
-	}
-	if (Execution->GetOuter() != this)
-		return;
-	QueueEnd(Execution.Get(), bCommit);
-	DrainCommands();
-	ScheduleDrain();
-	if (Execution->IsTerminal())
-		Slot.Reset();
-}
-
-void UDIVEActionExecutor::Update(FDIVEContinuousActionSlot &Slot, const FDIVEInteractionUpdate &Frame)
-{
-	if (!IsInGameThread())
-		return;
-	UDIVEActionExecution *Execution = Slot.Execution.Get();
-	if (!Execution || Execution->IsTerminal())
-	{
-		Slot.Reset();
-		return;
-	}
-	if (Execution->GetOuter() != this)
-		return;
-	UpdateAction(Execution->Host, Execution->Handle, Frame);
-	if (!Slot.Execution.IsValid() || Slot.Execution->IsTerminal())
-		Slot.Reset();
 }
 
 void UDIVEActionExecutor::ApplyUpdate(UDIVEActionExecution *Execution, const FDIVEInteractionUpdate &Update)

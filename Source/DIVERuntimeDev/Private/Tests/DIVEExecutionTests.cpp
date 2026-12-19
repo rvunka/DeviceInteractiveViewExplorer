@@ -1,7 +1,7 @@
 // Copyright (c) 2026. All Rights Reserved.
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "DIVEActionExecution.h"
+#include "Tests/DIVETypedExecutionProbe.h"
 #include "DIVEActionDefinition.h"
 #include "DIVEActionExecutor.h"
 #include "DIVEDeviceRuntimeState.h"
@@ -44,7 +44,7 @@ bool FDIVEExecutionReentrancyTest::RunTest(const FString &)
 	Action->Scenario = Hooks.Get();
 	TStrongObjectPtr<UDIVETestActionValueSink> Events(NewObject<UDIVETestActionValueSink>());
 	Device->OnActionExecuted.AddDynamic(Events.Get(), &UDIVETestActionValueSink::HandleExecuted);
-	FDIVEContinuousActionSlot First, Second;
+	FTypedExecutionProbe First, Second;
 	FDIVEActionContext Invocation;
 	Invocation.SourceComponent = Device.Get();
 	Invocation.BindingId = TEXT("OriginalBinding");
@@ -52,12 +52,12 @@ bool FDIVEExecutionReentrancyTest::RunTest(const FString &)
 	// A Press-1 listener can request cancellation. End runs after Begin has unwound.
 	Hooks->DuringBegin = [&] {
 		TestTrue(TEXT("Slot is reserved before Begin callback"), First.IsActive());
-		DIVEActionExecution::EndContinuousAction(World, Device.Get(), First, true);
-		DIVEActionExecution::EndContinuousAction(World, Device.Get(), First, false);
+		DIVEExecutionProbe::End(World, Device.Get(), First, true);
+		DIVEExecutionProbe::End(World, Device.Get(), First, false);
 		TestEqual(TEXT("No cleanup inside the unfinished hook"), Hooks->EndCount, 0);
 	};
 	TestFalse(TEXT("Cancelled Begin is not reported as success"),
-	          DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), First, Action.Get(), Invocation));
+	          DIVEExecutionProbe::Begin(World, Device.Get(), First, Action.Get(), Invocation));
 	TestEqual(TEXT("Exactly one cleanup after cancelled Begin"), Hooks->EndCount, 1);
 	TestFalse(TEXT("End never interleaves into Begin"), Hooks->bEndedInsideBegin);
 	TestFalse(TEXT("Cancellation overrides a pending commit"), Hooks->bLastCommit);
@@ -67,41 +67,39 @@ bool FDIVEExecutionReentrancyTest::RunTest(const FString &)
 	// Two hosts must not replace the active context of the same legacy strategy object.
 	Hooks->DuringBegin = nullptr;
 	TestTrue(TEXT("Retry after cancellation succeeds"),
-	         DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), First, Action.Get(), Invocation));
+	         DIVEExecutionProbe::Begin(World, Device.Get(), First, Action.Get(), Invocation));
 	FDIVEActionContext OtherInvocation = Invocation;
 	OtherInvocation.BindingId = TEXT("OtherBinding");
-	TestFalse(
-	    TEXT("Second host refuses an owned instance"),
-	    DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), Second, Action.Get(), OtherInvocation));
+	TestFalse(TEXT("Second host refuses an owned instance"),
+	          DIVEExecutionProbe::Begin(World, Device.Get(), Second, Action.Get(), OtherInvocation));
 	TestFalse(TEXT("Second host remains empty"), Second.ActiveAction.IsValid());
 	TestEqual(TEXT("Only accepted Begin enters the hook"), Hooks->BeginCount, 2);
 	TestEqual(TEXT("Only accepted Begin sends Executed"), Events->ExecutedCount, 1);
 
 	// A Press-0 listener recursively ends, updates, and starts another host.
 	Hooks->DuringEnd = [&] {
-		DIVEActionExecution::EndContinuousAction(World, Device.Get(), First, false);
-		DIVEActionExecution::UpdateContinuousAction(World, First, FDIVEInteractionUpdate());
-		TestFalse(
-		    TEXT("Cleanup still owns the action across hosts"),
-		    DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), Second, Action.Get(), OtherInvocation));
+		DIVEExecutionProbe::End(World, Device.Get(), First, false);
+		DIVEExecutionProbe::Update(World, First, FDIVEInteractionUpdate());
+		TestFalse(TEXT("Cleanup still owns the action across hosts"),
+		          DIVEExecutionProbe::Begin(World, Device.Get(), Second, Action.Get(), OtherInvocation));
 	};
-	DIVEActionExecution::EndContinuousAction(World, Device.Get(), First, true);
+	DIVEExecutionProbe::End(World, Device.Get(), First, true);
 	TestEqual(TEXT("Recursive End does not recurse the cleanup hook"), Hooks->EndCount, 2);
 	TestTrue(TEXT("Explicit commit reaches hook"), Hooks->bLastCommit);
 	TestFalse(TEXT("First host empty after cleanup"), First.ActiveAction.IsValid());
 	Hooks->DuringEnd = nullptr;
 
 	TestTrue(TEXT("Ownership transfers after cleanup completes"),
-	         DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), Second, Action.Get(), OtherInvocation));
-	Hooks->DuringUpdate = [&] { DIVEActionExecution::EndContinuousAction(World, Device.Get(), Second, false); };
-	DIVEActionExecution::UpdateContinuousAction(World, Second, FDIVEInteractionUpdate());
+	         DIVEExecutionProbe::Begin(World, Device.Get(), Second, Action.Get(), OtherInvocation));
+	Hooks->DuringUpdate = [&] { DIVEExecutionProbe::End(World, Device.Get(), Second, false); };
+	DIVEExecutionProbe::Update(World, Second, FDIVEInteractionUpdate());
 	TestEqual(TEXT("Update cancellation cleans up once"), Hooks->EndCount, 3);
 	TestFalse(TEXT("Update cancellation releases slot"), Second.ActiveAction.IsValid());
 	Hooks->DuringUpdate = nullptr;
 
 	Hooks->bBeginSucceeds = false;
 	TestFalse(TEXT("Rejected native Begin"),
-	          DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), First, Action.Get(), Invocation));
+	          DIVEExecutionProbe::Begin(World, Device.Get(), First, Action.Get(), Invocation));
 	TestEqual(TEXT("Rejected Begin has one cleanup"), Hooks->EndCount, 4);
 	TestFalse(TEXT("Rejected Begin releases ownership"), First.ActiveAction.IsValid());
 	return true;
@@ -262,7 +260,7 @@ bool FDIVEExecutionIsolationTest::RunTest(const FString &)
 		Runtime->DisplayName = FText::FromString(TEXT("Runtime mutation"));
 		Runtime->NotifyValueChanged(0.25f);
 	};
-	FDIVEContinuousActionSlot First, Second, Rejected;
+	FTypedExecutionProbe First, Second, Rejected;
 	FDIVEActionContext A, B;
 	A.SourceComponent = Device.Get();
 	A.Target = TargetA.Get();
@@ -270,10 +268,9 @@ bool FDIVEExecutionIsolationTest::RunTest(const FString &)
 	B.SourceComponent = Device.Get();
 	B.Target = TargetB.Get();
 	B.BindingId = TEXT("B");
-	TestTrue(TEXT("First execution starts"),
-	         DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), First, Source.Get(), A));
+	TestTrue(TEXT("First execution starts"), DIVEExecutionProbe::Begin(World, Device.Get(), First, Source.Get(), A));
 	TestTrue(TEXT("Same definition runs independently on another primitive"),
-	         DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), Second, Source.Get(), B));
+	         DIVEExecutionProbe::Begin(World, Device.Get(), Second, Source.Get(), B));
 	TStrongObjectPtr<UDIVEActionExecution> FirstRecord(First.Execution.Get()), SecondRecord(Second.Execution.Get());
 	if (!FirstRecord || !SecondRecord)
 		return false;
@@ -307,7 +304,7 @@ bool FDIVEExecutionIsolationTest::RunTest(const FString &)
 	TStrongObjectPtr<UDIVETestReentrantAction> OtherDefinition(NewObject<UDIVETestReentrantAction>());
 	OtherDefinition->Scenario = Hooks.Get();
 	TestFalse(TEXT("Different definition cannot mutate an owned primitive"),
-	          DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), Rejected, OtherDefinition.Get(), A));
+	          DIVEExecutionProbe::Begin(World, Device.Get(), Rejected, OtherDefinition.Get(), A));
 	TestFalse(TEXT("Rejected request does not acquire a slot"), Rejected.Execution.IsValid());
 	TestFalse(TEXT("Primary availability rejects an owned resource"),
 	          Device->GetActionExecutor()->EvaluateCanExecute(OtherDefinition.Get(), A, World));
@@ -320,36 +317,36 @@ bool FDIVEExecutionIsolationTest::RunTest(const FString &)
 	WorkerContext.Target = WorkerTarget.Get();
 	UDIVEActionExecutor *Executor = Device->GetActionExecutor();
 	const UDIVEActionDefinition *Frozen = FirstRecord->GetDefinition();
-	FDIVEContinuousActionSlot WorkerSlot;
+	FTypedExecutionProbe WorkerSlot;
 	auto Worker = Async(EAsyncExecution::ThreadPool, [&] {
-		const bool bAccepted = Executor->Begin(World, Device.Get(), WorkerSlot, Source.Get(), WorkerContext);
-		Executor->End(First, false);
-		Executor->Update(First, FDIVEInteractionUpdate());
+		const bool bAccepted = DIVEExecutionProbe::Begin(World, Device.Get(), WorkerSlot, Source.Get(), WorkerContext);
+		Executor->EndAction(FirstRecord->GetHost(), FirstRecord->GetHandle(), false);
+		Executor->UpdateAction(FirstRecord->GetHost(), FirstRecord->GetHandle(), FDIVEInteractionUpdate());
 		Executor->InvalidateDefinitions();
 		return !bAccepted && Frozen->CreateStrategy(Device.Get()) == nullptr;
 	});
 	TestTrue(TEXT("Worker-thread commands refuse UObject execution"), Worker.Get());
 	TestEqual(TEXT("Worker End/Update/Invalidate do not mutate active execution"), FirstRecord->GetPhase(),
 	          EDIVEExecutionPhase::Active);
-	Foreign->GetActionExecutor()->End(First, false);
+	Foreign->GetActionExecutor()->EndAction(FirstRecord->GetHost(), FirstRecord->GetHandle(), false);
 	TestEqual(TEXT("Foreign executor cannot terminate an invocation"), FirstRecord->GetPhase(),
 	          EDIVEExecutionPhase::Active);
 	TWeakObjectPtr<UDIVEDeviceAction> RuntimeA(First.ActiveAction.Get());
 	CollectGarbage(RF_NoFlags);
 	TestTrue(TEXT("Executor retains active strategy through GC"), RuntimeA.IsValid());
 	Hooks->DuringUpdate = [&] {
-		DIVEActionExecution::EndContinuousAction(World, Device.Get(), Second, false);
+		DIVEExecutionProbe::End(World, Device.Get(), Second, false);
 		TestEqual(TEXT("Other End is deferred until callback unwinds"), SecondRecord->GetPhase(),
 		          EDIVEExecutionPhase::Active);
 	};
-	DIVEActionExecution::UpdateContinuousAction(World, First, FDIVEInteractionUpdate());
+	DIVEExecutionProbe::Update(World, First, FDIVEInteractionUpdate());
 	Hooks->DuringUpdate = nullptr;
 	TestEqual(TEXT("Queued cross-host cancellation delivered"), SecondRecord->GetPhase(),
 	          EDIVEExecutionPhase::Cancelled);
 	TestEqual(TEXT("First execution stays active"), FirstRecord->GetPhase(), EDIVEExecutionPhase::Active);
 	Source->DisplayName = FText::FromString(TEXT("Reauthored"));
 	TestTrue(TEXT("Released resource can be reused"),
-	         DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), Second, Source.Get(), B));
+	         DIVEExecutionProbe::Begin(World, Device.Get(), Second, Source.Get(), B));
 	TestEqual(TEXT("Frozen snapshot survives author edits until rebind"), InitialNames.Last(),
 	          FString(TEXT("Authored")));
 	Device->GetActionExecutor()->InvalidateDefinitions();
@@ -362,19 +359,19 @@ bool FDIVEExecutionIsolationTest::RunTest(const FString &)
 	CollectGarbage(RF_NoFlags);
 	TestFalse(TEXT("Completed execution no longer retained by executor"), RuntimeA.IsValid());
 	TestTrue(TEXT("Rebind compiles new author settings"),
-	         DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), First, Source.Get(), A));
+	         DIVEExecutionProbe::Begin(World, Device.Get(), First, Source.Get(), A));
 	TestTrue(TEXT("Sequence does not restart after definitions are rebound"), First.Execution->GetSequence() > 2);
 	TestEqual(TEXT("Rebound snapshot uses updated settings"), InitialNames.Last(), FString(TEXT("Reauthored")));
-	DIVEActionExecution::EndContinuousAction(World, Device.Get(), First, false);
+	DIVEExecutionProbe::End(World, Device.Get(), First, false);
 
-	FDIVEContinuousActionSlot Lost;
+	FTypedExecutionProbe Lost;
 	USphereComponent *UnownedTarget = NewObject<USphereComponent>();
 	TWeakObjectPtr<USphereComponent> WeakTarget(UnownedTarget);
 	FDIVEActionContext LostContext = A;
 	LostContext.Target = UnownedTarget;
 	LostContext.PickTarget = FDIVEFocusTarget::FromPrimitive(UnownedTarget);
 	TestTrue(TEXT("Invocation with weak external target starts"),
-	         DIVEActionExecution::TryBeginContinuousAction(World, Device.Get(), Lost, Source.Get(), LostContext));
+	         DIVEExecutionProbe::Begin(World, Device.Get(), Lost, Source.Get(), LostContext));
 	TStrongObjectPtr<UDIVEActionExecution> LostRecord(Lost.Execution.Get());
 	if (!LostRecord)
 		return false;
@@ -385,7 +382,7 @@ bool FDIVEExecutionIsolationTest::RunTest(const FString &)
 		TestNull(TEXT("Lost target is absent from final event context"), EndingContext.Target.Get());
 		TestNull(TEXT("Lost pick is absent from final event context"), EndingContext.PickTarget.Primitive.Get());
 	};
-	DIVEActionExecution::UpdateContinuousAction(World, Lost, FDIVEInteractionUpdate());
+	DIVEExecutionProbe::Update(World, Lost, FDIVEInteractionUpdate());
 	TestEqual(TEXT("Lost target cancels the invocation"), LostRecord->GetPhase(), EDIVEExecutionPhase::Cancelled);
 	TestFalse(TEXT("Lost target releases host slot"), Lost.IsActive());
 	Hooks->DuringEnd = nullptr;

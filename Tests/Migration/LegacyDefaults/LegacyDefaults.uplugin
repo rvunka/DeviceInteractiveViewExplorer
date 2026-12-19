@@ -1,0 +1,15 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1",
+  "FriendlyName": "DIVE legacy defaults migration",
+  "CanContainContent": false,
+  "EnabledByDefault": false,
+  "Modules": [
+    {
+      "Name": "DIVELegacyDefaultsMigration",
+      "Type": "Editor",
+      "LoadingPhase": "Default"
+    }
+  ]
+}

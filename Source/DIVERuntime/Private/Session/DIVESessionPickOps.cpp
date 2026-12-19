@@ -95,15 +95,19 @@ bool FDIVESessionPickOps::ExecutePrimaryActionAtScreenPosition(UDIVEMonitorSessi
 	UDIVEDeviceAction *PrimaryAction = nullptr;
 	FName TargetKey = NAME_None;
 	FName BindingId = NAME_None;
+	EDIVEActionReason RefusalReason = EDIVEActionReason::InvalidAction;
 	if (!Inspectable->TryResolvePrimaryAction(PickTarget, PrimaryAction, TargetKey, BindingId,
-	                                          Session.GetActionHost(Inspectable)) ||
+	                                          Session.GetActionHost(Inspectable), &RefusalReason) ||
 	    !PrimaryAction)
 	{
+		FDIVEActionResult Refusal;
+		Refusal.Reason = RefusalReason;
+		Session.OnOperationResult.Broadcast(Refusal);
 		return false;
 	}
 
-	const FDIVEActionContext Context =
-	    Inspectable->MakeActionContext(PickTarget, TargetKey, ScreenPosition, PickHit, BindingId);
+	const FDIVEActionContext Context = Inspectable->MakeHostActionContext(
+	    Session.GetActionHost(Inspectable), PickTarget, TargetKey, ScreenPosition, PickHit, BindingId);
 
 	return Session.ExecuteResolvedAction(PrimaryAction, Context, false);
 }

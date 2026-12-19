@@ -39,4 +39,6 @@ class DIVERUNTIME_API UDIVEMonitorPresenter : public UObject
 	UPROPERTY(Transient) FDIVEReleaseInputLease CapturedRelease;
 	bool bAcquiringInputLease = false;
 	TWeakObjectPtr<APlayerController> SessionPresentationController;
+	TWeakPtr<class SWidget> PreMenuFocus;
+	uint32 MenuFocusUser = 0;
 };

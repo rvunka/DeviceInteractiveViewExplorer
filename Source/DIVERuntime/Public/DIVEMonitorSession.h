@@ -108,11 +108,15 @@ class DIVERUNTIME_API UDIVEMonitorSession : public ULocalPlayerSubsystem
 	UFUNCTION(BlueprintPure, Category = "DIVE|Execution")
 	UDIVEActionExecution *GetActiveActionExecution() const
 	{
-		return ContinuousSlot.Execution.Get();
+		return GestureExecution.Get();
 	}
 
 	/** Call from PrimaryActionReleased after menu-started continuous Begin. */
 	bool ConsumeIgnoreNextPrimaryActionRelease();
+	bool IsGestureLatched() const
+	{
+		return IsSessionGestureActive() && bGestureLatched;
+	}
 
 	UFUNCTION(BlueprintPure, Category = "DIVE|Session")
 	bool IsPawnPhysicalDriveActive() const;
@@ -239,18 +243,6 @@ class DIVERUNTIME_API UDIVEMonitorSession : public ULocalPlayerSubsystem
 	UFUNCTION(BlueprintCallable, Category = "DIVE")
 	bool ToggleIsolationForTarget(const FDIVEFocusTarget &Target);
 
-	UFUNCTION(
-	    BlueprintCallable, Category = "DIVE|ContextMenu|Admin",
-	    meta = (DeprecatedFunction,
-	            DeprecationMessage = "Compatibility entry point is disabled; use explicit RuntimeDev debug actions"))
-	bool ToggleMeshPhysicsForTarget(const FDIVEFocusTarget &Target);
-
-	UFUNCTION(
-	    BlueprintCallable, Category = "DIVE|ContextMenu|Admin",
-	    meta = (DeprecatedFunction,
-	            DeprecationMessage = "Compatibility entry point is disabled; use explicit RuntimeDev debug actions"))
-	bool DeleteMeshForTarget(const FDIVEFocusTarget &Target);
-
 	UFUNCTION(BlueprintCallable, Category = "DIVE")
 	void ClearIsolation();
 
@@ -281,8 +273,7 @@ class DIVERUNTIME_API UDIVEMonitorSession : public ULocalPlayerSubsystem
 	void HandleWorldBeginTearDown(UWorld *InWorld);
 
 	UFUNCTION()
-	void HandleContinuousActionValueChanged(UDIVEDeviceAction *Action, const FDIVEActionContext &Context,
-	                                        const FDIVEInteractionValue &Value);
+	void HandleGestureEvent(const FDIVEActionEvent &Event);
 
 	friend struct FDIVESessionFocusOps;
 	friend struct FDIVESessionIsolationOps;
@@ -341,8 +332,12 @@ class DIVERUNTIME_API UDIVEMonitorSession : public ULocalPlayerSubsystem
 	TArray<FIsolatedPrimitiveRecord> IsolatedHiddenPrimitives;
 
 	EDIVEActivePhysicalDriveKind ActivePhysicalDriveKind = EDIVEActivePhysicalDriveKind::None;
-	TWeakInterfacePtr<IDIVEPawnPhysicalDrive> ActivePawnPhysicalDrive;
-	FDIVEContinuousActionSlot ContinuousSlot;
+	TWeakObjectPtr<class UDIVEPlayerComponent> ActivePawnPhysicalDrive;
+	TWeakObjectPtr<UDIVEActionExecutor> GestureExecutor;
+	TWeakObjectPtr<UDIVEActionExecution> GestureExecution;
+	FDIVEExecutionHandle GestureHandle;
+	FDIVEActionHostHandle GestureHost;
+	bool bDispatchingAction = false;
 
 	EDIVESessionInteractionMode InteractionMode = EDIVESessionInteractionMode::Interact;
 
@@ -354,6 +349,7 @@ class DIVERUNTIME_API UDIVEMonitorSession : public ULocalPlayerSubsystem
 	FVector2D ContextMenuScreenPosition = FVector2D::ZeroVector;
 	FHitResult ContextMenuPickHit;
 	bool bIgnoreNextPrimaryActionRelease = false;
+	bool bGestureLatched = false;
 
 	TWeakObjectPtr<UPrimitiveComponent> PickHoverPrimitive;
 	/** Owner-only hover mesh; the source primitive material is never replaced. */

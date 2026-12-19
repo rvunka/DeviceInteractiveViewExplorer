@@ -33,6 +33,13 @@ class DIVERUNTIME_API UDIVEInspectableComponent : public UActorComponent
 
   public:
 	UDIVEInspectableComponent();
+	/** Authored UI text, independent of actor instance names and component binding keys. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "DIVE|Presentation")
+	FText DeviceDisplayName;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "DIVE|Presentation")
+	TMap<FName, FText> ComponentDisplayNames;
+	UFUNCTION(BlueprintPure, Category = "DIVE|Presentation")
+	FText ResolvePresentationName(FName ComponentName = NAME_None) const;
 	UFUNCTION(BlueprintCallable, Category = "DIVE|Device")
 	EDIVEActionReason RegisterDevice();
 	UFUNCTION(BlueprintCallable, Category = "DIVE|Device")
@@ -60,7 +67,8 @@ class DIVERUNTIME_API UDIVEInspectableComponent : public UActorComponent
 	UFUNCTION(BlueprintPure, Category = "DIVE|Execution")
 	UDIVEActionExecution *GetActiveActionExecution() const
 	{
-		return ContinuousSlot.Execution.Get();
+		auto *Execution = HeadlessExecution.Get();
+		return Execution && !Execution->IsTerminal() ? Execution : nullptr;
 	}
 	const UDIVEDeviceRuntimeState *FindRuntimeState() const
 	{
@@ -121,12 +129,6 @@ class DIVERUNTIME_API UDIVEInspectableComponent : public UActorComponent
 	             "Template Data Asset. Runtime executes per-Inspectable copies (not the asset inners). Do not bind OnExecuted / OnValueChanged on the catalog template."))
 	TObjectPtr<UDIVEActionCatalogAsset> ActionCatalog;
 
-#if WITH_EDITOR
-	UFUNCTION(BlueprintCallable, Category = "DIVE|Actions",
-	          meta = (DeprecatedFunction, DeprecationMessage = "Use RuntimeDev AddDebugDefaults explicitly"))
-	void AddAdminDefaultBindings();
-#endif
-
 	UPROPERTY(
 	    EditAnywhere, BlueprintReadOnly, Category = "DIVE|Actions",
 	    meta =
@@ -168,21 +170,8 @@ class DIVERUNTIME_API UDIVEInspectableComponent : public UActorComponent
 
 	void NotifySessionLifecycle(bool bActive);
 
-	UFUNCTION(BlueprintCallable, Category = "DIVE", meta = (DisplayName = "Request Session"))
-	bool RequestSession();
-
-	UFUNCTION(BlueprintCallable, Category = "DIVE", meta = (DisplayName = "Request Session (With Params)"))
-	bool RequestSessionWithParams(const FDIVESessionParams &Params);
-
 	UFUNCTION(BlueprintCallable, Category = "DIVE")
 	bool RequestInspection(APlayerController *Controller, const FDIVESessionParams &Params);
-
-	/**
-	 * Host ACTS glue: if ActionId is OpenDIVE (`DIVE::kActionOpenDIVE`), begins a session.
-	 * Any other id is ignored. Bind from UACTSInteractableComponent::OnActionExecuted.
-	 */
-	UFUNCTION(BlueprintCallable, Category = "DIVE", meta = (DisplayName = "Try Request Session From Action Id"))
-	bool TryRequestSessionFromActionId(FName ActionId);
 
 	UFUNCTION(BlueprintCallable, Category = "DIVE")
 	void BuildSemanticRegistry() const;
@@ -300,7 +289,8 @@ class DIVERUNTIME_API UDIVEInspectableComponent : public UActorComponent
 	                                      FName BindingId = NAME_None) const;
 
 	bool TryResolvePrimaryAction(const FDIVEFocusTarget &PickTarget, UDIVEDeviceAction *&OutAction, FName &OutTargetKey,
-	                             FName &OutBindingId, const FDIVEActionHostHandle &Host = {}) const;
+	                             FName &OutBindingId, const FDIVEActionHostHandle &Host = {},
+	                             EDIVEActionReason *OutReason = nullptr) const;
 
 	void AppendConfiguredContextMenuEntries(
 	    const FDIVEFocusTarget &PickTarget, TArray<FDIVEContextMenuEntry> &InOutEntries,
@@ -310,9 +300,8 @@ class DIVERUNTIME_API UDIVEInspectableComponent : public UActorComponent
 	UMaterialInterface *ResolvePickHoverOverlayMaterial(const FDIVEFocusTarget &PickTarget) const;
 
 	/**
-	 * Build an action context for the pick. Optional ViewLocation/ViewRotation override the
-	 * session camera (pass non-zero / valid rotation from a host ray for headless execute).
-	 * When bOverrideView is false, an active session camera is used if present.
+	 * Build a headless action context. Pass bOverrideView=true and the host view explicitly.
+	 * No world-wide local-player or camera lookup is performed.
 	 */
 	FDIVEActionContext MakeActionContext(const FDIVEFocusTarget &PickTarget, FName TargetKey,
 	                                     const FVector2D &ScreenPosition = FVector2D::ZeroVector,
@@ -320,9 +309,15 @@ class DIVERUNTIME_API UDIVEInspectableComponent : public UActorComponent
 	                                     bool bOverrideView = false, FVector ViewLocation = FVector::ZeroVector,
 	                                     FRotator ViewRotation = FRotator::ZeroRotator) const;
 
+	/** Monitor context uses only the camera owned by this explicit host. */
+	FDIVEActionContext MakeHostActionContext(const FDIVEActionHostHandle &Host, const FDIVEFocusTarget &PickTarget,
+	                                         FName TargetKey, const FVector2D &ScreenPosition = FVector2D::ZeroVector,
+	                                         const FHitResult &PickHit = FHitResult(),
+	                                         FName BindingId = NAME_None) const;
+
 	/**
 	 * Headless / host execute: runs Catalog / Bindings actions without an active camera session.
-	 * Continuous gestures use this component's slot (separate from the session monitor slot).
+	 * Continuous gestures retain a typed execution receipt owned by this headless host.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "DIVE|Actions")
 	bool ExecuteAction(UDIVEDeviceAction *Action, const FDIVEActionContext &Context);
@@ -336,14 +331,7 @@ class DIVERUNTIME_API UDIVEInspectableComponent : public UActorComponent
 	UFUNCTION(BlueprintPure, Category = "DIVE|Actions")
 	bool HasActiveInteraction() const;
 
-	/** Outliner rebuild token — bumped by Disposition / Install. */
-	int32 GetOutlinerRevision() const
-	{
-		return FindRuntimeState() ? static_cast<int32>(GetPresentationRevisionForLegacy()) : 0;
-	}
-	void BumpOutlinerRevision();
-
-	/** Bound by DIVEActionExecution while a continuous gesture is active on this Inspectable. */
+	/** Bound by the typed executor while a continuous execution is active. */
 	UFUNCTION()
 	void HandleContinuousActionValueChanged(UDIVEDeviceAction *Action, const FDIVEActionContext &Context,
 	                                        const FDIVEInteractionValue &Value);
@@ -379,10 +367,10 @@ class DIVERUNTIME_API UDIVEInspectableComponent : public UActorComponent
 	 * One headless/host continuous gesture at a time on this device (not two-hand).
 	 * Separate from the session monitor slot — EndSession must not clear this.
 	 */
-	FDIVEContinuousActionSlot ContinuousSlot;
+	TWeakObjectPtr<UDIVEActionExecution> HeadlessExecution;
+	bool bDispatchingHeadless = false;
 
 	/** Invalidates outliner widget cache when Disposition / Install change part state. */
-	uint64 GetPresentationRevisionForLegacy() const;
 
 	/** Runtime copies of ActionCatalog bindings. Not serialized; rebuilt on register / catalog change. */
 	UPROPERTY(Transient)

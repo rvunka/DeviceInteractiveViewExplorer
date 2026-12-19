@@ -221,7 +221,7 @@ bool FDIVEWorkloadBenchmark::RunTest(const FString &)
 		TestNotNull(TEXT("Real managed UMG outliner"), Presenter->OutlinerWidget.Get());
 		if (Presenter->OutlinerWidget)
 			Measure(TEXT("outliner_widget_rebuild"), [&] {
-				Device->BumpOutlinerRevision();
+				Device->GetRuntimeState()->NotifyPresentationChanged();
 				Presenter->OutlinerWidget->RefreshRows();
 				Presenter->OutlinerWidget->FlushPendingRowsForTests();
 			});

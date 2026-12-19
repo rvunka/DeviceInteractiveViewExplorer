@@ -272,8 +272,10 @@ Terminal execution не возвращается в Active. Синхронные
 перехода и затем проверяются заново по generation/revision.
 
 1. Prepare валидирует host/device/target и readonly preconditions без мутаций.
-2. Executor атомарно резервирует resources и публикует Starting handle **до**
-   вызова внешнего Begin. Один ресурс имеет одного mutation owner; отказ — Busy.
+2. Нативный SubmitWithReceipt публикует opaque Queued receipt до hooks; это ещё не
+   владение resources. Executor повторно проверяет запрос, атомарно резервирует
+   resources и переводит record в Starting **до** внешнего Begin. Один ресурс имеет
+   одного mutation owner; отказ — Busy. Queued strategy создаётся только при Start.
 3. Begin либо приводит execution в Active, либо откатывает собственные эффекты
    и освобождает reservation. Self-completion в Begin завершается тем же протоколом.
 4. Update принимает handle, проверяет phase/owner/target и изменяет только свои
@@ -285,7 +287,7 @@ Terminal execution не возвращается в Active. Синхронные
 
 Resource identity задаётся Part/control/aggregate и каналом мутации, не указателем
 Action. Разные executions одного definition допустимы на независимых resources.
-Два host slots не могут одновременно изменять один control/part. Camera и headless
+Два host не могут одновременно изменять один control/part. Camera и headless
 имеют независимый lifetime: End monitor session не отменяет чужие headless handles.
 
 События устройства: InstantCommitted, GestureStarted, ValueChanged, GestureEnded
@@ -404,7 +406,9 @@ Player имеет один явно назначенный instanced provider. P
 даёт MissingBackend; Physical недоступен, Interact/осмотр работают.
 
 Provider контракт: PrepareDrive → BeginDrive → UpdateDrive → EndDrive с opaque
-DriveHandle, status/reason и явными owner/target/view/ray. Хост задаёт cursor policy;
+DriveHandle, status/reason и явными owner/target/view/ray. Player не реализует
+backend-интерфейс и не ищет backend среди компонентов Pawn; reflected SPI принадлежит
+явно назначенному provider. Хост задаёт cursor policy;
 backend не угадывает другой camera ray. Provider сообщает внешнее завершение и
 потерю ownership, а не оставляет session ждать следующего клика.
 

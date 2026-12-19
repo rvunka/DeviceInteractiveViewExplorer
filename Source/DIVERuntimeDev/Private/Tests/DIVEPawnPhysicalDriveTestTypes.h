@@ -13,16 +13,20 @@ class UDIVETestPawnPhysicalDriveComponent : public UActorComponent, public IDIVE
 {
 	GENERATED_BODY()
 
-public:
-	virtual bool CanBeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext& Context) const override
+  public:
+	mutable int32 PrepareCalls = 0;
+	int32 BeginCalls = 0;
+	virtual bool CanBeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext &Context) const override
 	{
 		(void)Context;
-		return false;
+		++PrepareCalls;
+		return true;
 	}
 
-	virtual bool BeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext& Context) override
+	virtual bool BeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext &Context) override
 	{
 		(void)Context;
+		++BeginCalls;
 		return false;
 	}
 
@@ -46,43 +50,12 @@ public:
 };
 
 UCLASS(NotPlaceable, HideDropdown)
-class ADIVETestPhysicalDrivePawn : public APawn, public IDIVEPawnPhysicalDrive
+class ADIVETestPhysicalDrivePawn : public APawn
 {
 	GENERATED_BODY()
-
-public:
+  public:
 	ADIVETestPhysicalDrivePawn()
 	{
 		AutoPossessPlayer = EAutoReceiveInput::Disabled;
-	}
-
-	virtual bool CanBeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext& Context) const override
-	{
-		(void)Context;
-		return false;
-	}
-
-	virtual bool BeginPawnPhysicalDrive_Implementation(const FDIVEPawnPhysicalDriveContext& Context) override
-	{
-		(void)Context;
-		return false;
-	}
-
-	virtual void EndPawnPhysicalDrive_Implementation(bool bCommit) override
-	{
-		(void)bCommit;
-	}
-
-	virtual void HandlePawnPhysicalManualRotatePressed_Implementation() override
-	{
-	}
-
-	virtual void HandlePawnPhysicalManualRotateReleased_Implementation() override
-	{
-	}
-
-	virtual void HandlePawnPhysicalGrabHoldDistanceScroll_Implementation(float WheelDelta) override
-	{
-		(void)WheelDelta;
 	}
 };
